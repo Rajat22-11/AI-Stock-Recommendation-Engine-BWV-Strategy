@@ -8,9 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from breakout_runner.client.endpoints import FundamentalRow
 from breakout_runner.config.loader import parse_config
-from breakout_runner.data.bars import HISTORY_SHORT, RAW_MISSING, WeeklyBar
+from breakout_runner.data.bars import HISTORY_SHORT, WeeklyBar
 from breakout_runner.indicators.rs import RsResult
 from breakout_runner.indicators.weekly import compute_metrics
 from breakout_runner.rules.entry import (
@@ -23,8 +22,8 @@ from breakout_runner.rules.entry import (
     required_volume,
     size_of,
 )
-from breakout_runner.rules.fundamentals import analyse, holdings_trend, yoy_series
 from breakout_runner.rules.types import Verdict
+from breakout_runner.rules.why_grade import Grade, RedFlag
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 D = dt.date.fromisoformat
@@ -74,13 +73,14 @@ def inputs(m, **over):
         grade="A",
         screen="Q1",
         priority_rank=1,
+        why=Grade("A", "Order win.", "order"),
     )
     return EntryInputs(**(values | over))
 
 
-def test_acmesolar_is_a_provisional_entry_with_the_confirmed_stop(bars, cfg):
+def test_acmesolar_is_a_booked_entry_with_the_confirmed_stop(bars, cfg):
     d = evaluate_entry(inputs(at(bars, "2026-09-14", cfg)), cfg)
-    assert d.verdict == Verdict.ENTRY and d.provisional is True and d.why_grade is None
+    assert d.verdict == Verdict.ENTRY and d.provisional is False and d.why_grade == "A"
     assert d.setup == "A_base" and d.stage == 1
     assert d.entry_low == 435.25 and d.entry_high == 457.01
     assert d.stop == 420.45  # entry_high x 0.92
@@ -146,15 +146,6 @@ def test_row1_history_short_is_wait(bars, cfg):
     assert d.verdict == Verdict.WAIT and HISTORY_SHORT in d.notes and d.provisional is False
 
 
-def test_row1_raw_missing_blocks_the_trigger_unless_allowed(bars, cfg, raw):
-    m = at(bars, "2026-09-14", cfg)
-    i = inputs(m, flags=frozenset({RAW_MISSING}))
-    d = evaluate_entry(i, cfg)
-    assert d.verdict == Verdict.WAIT and "raw_close: missing in baseline" in d.raw["data_gaps"]
-    raw["data"]["allow_raw_missing_trigger"] = True
-    assert evaluate_entry(i, parse_config(raw)).verdict == Verdict.ENTRY
-
-
 def test_row2_atr_above_limit_is_no_go(bars, cfg):
     d = evaluate_entry(inputs(at(bars, "2026-09-14", cfg), atr_pct=7.5), cfg)
     assert d.verdict == Verdict.NO_GO and "S1-05" in d.raw["rules_fired"]
@@ -168,6 +159,14 @@ def test_row3_no_base_without_trigger_is_no_go(bars, cfg):
     )
     assert classify_setup(m, cfg) == NO_BASE
     assert evaluate_entry(inputs(m), cfg).verdict == Verdict.NO_GO
+
+
+def test_row3_triggered_breakout_without_a_base_is_written_as_no_go(bars, cfg):
+    m = replace(at(bars, "2026-09-14", cfg), correction=None, stacked=False)
+    assert classify_setup(m, cfg) == NO_BASE
+    d = evaluate_entry(inputs(m), cfg)
+    assert d is not None and d.verdict == Verdict.NO_GO
+    assert "S1-01" in d.raw["rules_fired"]
 
 
 def test_row5_light_volume_breakout_is_wait_with_requirements(bars, cfg):
@@ -187,7 +186,7 @@ def test_req_vol_abs_is_multiple_times_the_weekly_baseline(bars, cfg):
 def test_row6_within_alert_distance_is_wait_alert(bars, cfg):
     m = at(bars, "2026-09-14", cfg)
     near = replace(m, close=m.pivot * 0.97, breakout_close=False, vol_mult=0.8)
-    d = evaluate_entry(inputs(near), cfg)
+    d = evaluate_entry(inputs(near, why=None), cfg)
     assert d.verdict == Verdict.WAIT_ALERT and d.alert_trigger == m.pivot
     assert d.stop == round(m.pivot * 0.92, 2) and d.risk_pct == 8.0
     assert d.provisional is False and d.rationale["catalyst"] == "unverified"
@@ -243,9 +242,50 @@ def test_circuit_suspect_warns_too(bars, cfg):
     assert d.size_pct == 5.0 and "not a guaranteed exit" in d.notes
 
 
-def test_multipliers_compound(bars, cfg):
-    i = inputs(at(bars, "2026-09-14", cfg), atr_pct=6.0, liquidity_tier="thin")
-    assert size_of(i, "high", cfg)[0] == 2.5
+def test_several_half_size_reasons_halve_only_once(bars, cfg):
+    i = inputs(
+        at(bars, "2026-09-14", cfg),
+        atr_pct=6.0,
+        liquidity_tier="thin",
+        why=Grade("D", "Nothing found."),
+    )
+    size, reasons = size_of(i, "high", cfg)
+    assert size == 5.0 and len(reasons) == 3
+
+
+@pytest.mark.parametrize(
+    "why, verdict, size",
+    [
+        (Grade("A", "x"), Verdict.ENTRY, 10.0),
+        (Grade("B", "x"), Verdict.ENTRY, 10.0),
+        (Grade("C", "x"), Verdict.ENTRY_REDUCED, 5.0),
+        (Grade("D", "x"), Verdict.ENTRY_REDUCED, 5.0),
+        (Grade(None, "Ungraded"), Verdict.ENTRY_REDUCED, 5.0),
+        (None, Verdict.ENTRY_REDUCED, 5.0),
+    ],
+)
+def test_size_follows_the_grade(bars, cfg, why, verdict, size):
+    d = evaluate_entry(inputs(at(bars, "2026-09-14", cfg), why=why), cfg)
+    assert (d.verdict, d.size_pct, d.provisional) == (verdict, size, False)
+
+
+def test_unverified_filter_books_half(bars, cfg):
+    i = inputs(at(bars, "2026-09-14", cfg), unverified=("debt to equity",))
+    d = evaluate_entry(i, cfg)
+    assert d.verdict == Verdict.ENTRY_REDUCED and "debt to equity unverified" in d.notes
+
+
+def test_sourced_red_flag_blocks_the_entry(bars, cfg):
+    flag = RedFlag("audit_qualification", "E1", "Auditor issued a qualified opinion.")
+    why = Grade("A", "x", red_flags=(flag,))
+    d = evaluate_entry(inputs(at(bars, "2026-09-14", cfg), why=why), cfg)
+    assert d.verdict == Verdict.NO_GO and d.entry_high is None
+    assert "qualified opinion" in d.notes
+
+
+def test_partial_week_is_never_booked(bars, cfg):
+    d = evaluate_entry(inputs(at(bars, "2026-09-14", cfg), bar_complete=False), cfg)
+    assert d.provisional is True and d.verdict == Verdict.WAIT
 
 
 @pytest.mark.parametrize(
@@ -282,84 +322,6 @@ def test_conviction_counts_passing_signals(bars, cfg):
     assert conv["level"] == "high" and conv["notches"] == []
 
 
-def fr(metric, period, value, period_type="quarter"):
-    return FundamentalRow(metric, period_type, period, "consolidated", value, "cr", period, None)
-
-
-QUARTERS = [
-    "2024-12-31",
-    "2025-03-31",
-    "2025-06-30",
-    "2025-09-30",
-    "2025-12-31",
-    "2026-03-31",
-    "2026-06-30",
-    "2026-09-30",
-]
-
-
-def rows_for(metric, values):
-    return [fr(metric, q, v) for q, v in zip(QUARTERS, values, strict=True)]
-
-
-def test_yoy_is_year_on_year_by_period_not_sequential():
-    values = dict(zip(QUARTERS, [100, 110, 120, 130, 110, 132, 150, 169], strict=True))
-    points = [v for _, v in yoy_series(values) if v is not None]
-    assert points == pytest.approx([10.0, 20.0, 25.0, 30.0])
-
-
-def test_acceleration_detected(cfg):
-    rows = rows_for("revenue", [100, 110, 120, 130, 110, 132, 150, 169])
-    rows += rows_for("eps", [10, 11, 12, 13, 11, 13.2, 15, 16.9])
-    rows += rows_for("net_profit", [10, 11, 12, 13, 11, 13.2, 15, 16.9])
-    trend = analyse(rows, cfg.fundamentals)
-    assert trend.accelerating is True and trend.earnings_metric == "eps"
-
-
-def test_slowing_growth_is_not_accelerating(cfg):
-    rows = rows_for("revenue", [100, 110, 120, 130, 130, 143, 150, 136])
-    rows += rows_for("net_profit", [10, 11, 12, 13, 13, 14.3, 15, 13.6])
-    rows += rows_for("eps", [10, 11, 12, 13, 13, 14.3, 15, 13.6])
-    assert analyse(rows, cfg.fundamentals).accelerating is False
-
-
-def test_missing_latest_eps_falls_back_to_profit_and_never_zero(cfg):
-    rows = rows_for("revenue", [100, 110, 120, 130, 110, 132, 150, 169])
-    rows += rows_for("eps", [10, 11, 12, 13, 11, 13.2, 15, None])
-    rows += rows_for("net_profit", [10, 11, 12, 13, 11, 13.2, 15, 16.9])
-    trend = analyse(rows, cfg.fundamentals)
-    assert trend.eps_provisional is True and trend.earnings_metric == "net_profit"
-    assert trend.accelerating is True
-
-
-def test_too_few_quarters_is_unknown(cfg):
-    rows = [fr("revenue", QUARTERS[-1], 100.0), fr("net_profit", QUARTERS[-1], 10.0)]
-    assert analyse(rows, cfg.fundamentals).accelerating is None
-
-
-def test_corporate_action_avoids_unrestated_eps(cfg):
-    rows = rows_for("revenue", [100, 110, 120, 130, 110, 132, 150, 169])
-    rows += rows_for("eps", [10, 11, 12, 13, 5, 6, 7, 8])
-    rows += rows_for("net_profit", [10, 11, 12, 13, 11, 13.2, 15, 16.9])
-    trend = analyse(rows, cfg.fundamentals, corporate_action=True)
-    assert trend.earnings_metric == "net_profit" and trend.earnings_accelerating is True
-
-
-def test_quality_flags_and_derived_debt_to_equity(cfg):
-    rows = [
-        fr("net_profit", "2025-09-30", 10.0),
-        fr("net_profit", "2026-09-30", 100.0),
-        fr("other_income", "2026-09-30", 40.0),
-        fr("borrowings", "2026-03-31", 300.0, "annual"),
-        fr("share_capital", "2026-03-31", 50.0, "annual"),
-        fr("reserves", "2026-03-31", 100.0, "annual"),
-    ]
-    trend = analyse(rows, cfg.fundamentals)
-    assert trend.other_income_share_pct == 40.0
-    assert trend.low_base is True
-    assert trend.debt_to_equity == 2.0
-
-
 def test_untrusted_screen_is_watch_only(bars, cfg):
     d = evaluate_entry(inputs(at(bars, "2026-09-14", cfg), screen_trusted=False), cfg)
     assert d.verdict == Verdict.WAIT and "watch-only" in d.notes
@@ -371,42 +333,6 @@ def test_note_text_follows_the_configured_stop(bars, cfg, raw):
     d = evaluate_entry(inputs(at(bars, "2026-09-14", changed)), changed)
     assert "stop 10% below" in d.notes and "8%" not in d.notes
     assert "10% stop" in d.rationale["risks"]
-
-
-def table(promoters, fii, dii):
-    labels = ("Jun 2026", "Sep 2026")
-    return {
-        "Promoters": dict(zip(labels, promoters, strict=True)),
-        "FIIs": dict(zip(labels, fii, strict=True)),
-        "DIIs": dict(zip(labels, dii, strict=True)),
-    }
-
-
-def test_holdings_rising_when_promoters_hold_and_institutions_add(cfg):
-    assert holdings_trend(table((50, 50), (10, 11), (5, 5.5)), cfg.holdings) == (True, [])
-
-
-def test_holdings_not_rising_when_promoters_sell(cfg):
-    assert holdings_trend(table((50, 49), (10, 11), (5, 5.5)), cfg.holdings) == (False, [])
-
-
-def test_holdings_jump_is_a_reclassification_not_a_pass(cfg):
-    rising, tags = holdings_trend(table((50, 50), (10, 18), (5, 5)), cfg.holdings)
-    assert rising is None and tags == ["possible_reclassification"]
-
-
-def test_holdings_quarters_sort_by_date_not_text(cfg):
-    t = {
-        "Promoters": {"Dec 2025": 50, "Mar 2026": 50, "Sep 2025": 90},
-        "FIIs": {"Dec 2025": 10, "Mar 2026": 11, "Sep 2025": 1},
-        "DIIs": {"Dec 2025": 5, "Mar 2026": 5, "Sep 2025": 1},
-    }
-    assert holdings_trend(t, cfg.holdings) == (True, [])
-
-
-def test_missing_holdings_data_is_unknown(cfg):
-    assert holdings_trend({}, cfg.holdings) == (None, [])
-    assert holdings_trend({"Promoters": {"Sep 2026": 50}}, cfg.holdings) == (None, [])
 
 
 def test_second_week_breakout_is_not_a_new_entry(bars, cfg):
@@ -421,3 +347,14 @@ def test_second_week_gate_is_a_config_switch(bars, cfg):
     m = replace(at(bars, "2026-09-14", cfg), already_broke_out=True)
     d = evaluate_entry(inputs(m), cfg.model_copy(update={"setup": setup}))
     assert d.verdict == Verdict.ENTRY
+
+
+def test_a_weak_fundamental_grade_halves_the_size_even_with_a_strong_why(bars, cfg):
+    from breakout_runner.rules.why_grade import Grade
+
+    m = at(bars, "2026-09-14", cfg)
+    strong = Grade("A", "Order win with numbers.", evidence_ids=("E1",))
+    full = evaluate_entry(inputs(m, why=strong, grade="B"), cfg)
+    weak = evaluate_entry(inputs(m, why=strong, grade="C"), cfg)
+    assert full.verdict == Verdict.ENTRY and weak.verdict == Verdict.ENTRY_REDUCED
+    assert weak.size_pct == pytest.approx(full.size_pct / 2)

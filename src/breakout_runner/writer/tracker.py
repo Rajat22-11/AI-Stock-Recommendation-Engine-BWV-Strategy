@@ -27,7 +27,7 @@ from .rows import (
 BREAKOUT = "breakout"
 RUNNER_PREFIX = "runner-"
 MODEL = "runner"
-BAR_SOURCE = "tapetide"
+BAR_SOURCE = "nse_archive"
 INSERTED = "inserted"
 SUPERSEDED = "superseded"
 UNCHANGED = "unchanged"
@@ -86,6 +86,9 @@ class WriteResult:
 
 def _floats(row: dict[str, Any]) -> dict[str, Any]:
     return {k: float(v) if isinstance(v, decimal.Decimal) else v for k, v in row.items()}
+
+
+BOOKED_VERDICTS = ("ENTRY", "ENTRY_REDUCED")
 
 
 class Tracker:
@@ -200,17 +203,6 @@ class Tracker:
     def rationale(self, signal_id: int) -> dict[str, Any] | None:
         rows = self._rows("select * from signal_rationale where signal_id = %s", [signal_id])
         return rows[0] if rows else None
-
-    def unpromoted_entries(self) -> list[dict[str, Any]]:
-        """Only a runner's own Friday rows: mid-week ENTRY waits for the weekly close."""
-        return self._rows(
-            "select s.* from signals s where s.strategy = %s and s.verdict = 'ENTRY' "
-            "and s.provisional and s.source = 'weekly_scan' and s.skill_version like %s "
-            "and not exists (select 1 from signals y where y.supersedes = s.id) "
-            "and not exists (select 1 from signal_exclusions e where e.signal_id = s.id) "
-            "order by s.id",
-            [BREAKOUT, f"{RUNNER_PREFIX}%"],
-        )
 
     def closed_positions_without_review(self) -> list[dict[str, Any]]:
         return self._rows(
@@ -349,7 +341,7 @@ class Tracker:
             monday = week_monday(daily[-1].date)
             new = [b for b in daily if b.date >= monday]
         for b in new:
-            row = (symbol, b.date, b.open, b.high, b.low, b.close, b.raw_volume, BAR_SOURCE)
+            row = (symbol, b.date, b.open, b.high, b.low, b.close, b.volume, BAR_SOURCE)
             if not self.live:
                 self._collect("price_bars", dict(symbol=symbol, bar_date=b.date, close=b.close))
                 continue
@@ -367,6 +359,9 @@ class Tracker:
             self._collect("ledger_calls", {"through": through})
             return None
         rows = self._write("select process_ledger(%s) result", [through])
+        # process_ledger empties positions, events and marks for every strategy, so the Orange
+        # book is rebuilt in the same transaction.
+        self._write("select process_ledger_orange(%s) result", [through])
         return rows[0]["result"]
 
     def write_signal(
@@ -382,6 +377,10 @@ class Tracker:
         active = self.active_signal(row["symbol"], row["signal_date"], row["source"], excluded)
         new_hash = row["raw"].get(CONTENT_HASH)
         if active and (active.get("raw") or {}).get(CONTENT_HASH) == new_hash:
+            return WriteResult(UNCHANGED, active["id"])
+        # A booked entry is final: a rerun whose grade or wording differs must not replace it
+        # after the ledger may have filled it.
+        if active and not active["provisional"] and active["verdict"] in BOOKED_VERDICTS:
             return WriteResult(UNCHANGED, active["id"])
         return self.insert_signal(
             row, run_id, active["id"] if active else None, rationale, confidence

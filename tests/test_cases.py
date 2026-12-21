@@ -12,6 +12,7 @@ import pytest
 from breakout_runner.data.bars import WeeklyBar
 from breakout_runner.indicators.weekly import compute_metrics
 from breakout_runner.rules.entry import EntryInputs, evaluate_entry
+from breakout_runner.rules.why_grade import Grade
 
 D = dt.date.fromisoformat
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "cases_2026-10-30.json"
@@ -69,6 +70,8 @@ def test_verdict_is_claudes_or_an_explained_difference(name, cfg):
             window_start=D("2026-11-02"),
             window_end=D("2026-11-05"),
             atr_pct=case["atr_pct"],
+            # Claude booked half size where it judged the why weak.
+            why=Grade("C" if case["claude"]["verdict"] == "ENTRY_REDUCED" else "A", "recorded"),
         ),
         cfg,
     )

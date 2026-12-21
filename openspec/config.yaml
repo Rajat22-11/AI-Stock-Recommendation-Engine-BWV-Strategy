@@ -30,3 +30,36 @@ schema: spec-driven
 #     archive:
 #       guidance:
 #         - Summarize the archive outcome before finishing
+
+# Active settings
+context: |
+  Python 3.12 weekly NSE breakout scanner (src/breakout_runner), deployed as a Render
+  web service and triggered by cron-job.org. Free or free-tier data sources only.
+  Never put a key, token or secret value in the repo, a config file or a chat message;
+  secrets live in .env (git-ignored) and the host's environment. Keep .env.example in step
+  with every environment variable the code reads.
+
+operations:
+  archive:
+    guidance:
+      - |
+        After the archive succeeds, clean up so nothing that should not be in the repo is
+        left behind. List first, then delete, and report what was removed.
+      - |
+        Remove local build and run leftovers: __pycache__ folders, .pytest_cache, .ruff_cache,
+        .coverage, htmlcov, out/, *.log, stray scratch files (tmp*, *.bak, *.orig), and any
+        empty folder the change created. These are git-ignored, so deleting them is safe.
+      - |
+        Remove files the change made obsolete: scripts, fixtures, docs, config blocks and
+        workflow files that the change's tasks replaced or deleted, and copies of files that
+        now live elsewhere. Check with a repository search that nothing still references a
+        file before deleting it, and delete tracked files with git rm so history keeps them.
+      - |
+        Never delete .env, .venv, .git, .claude, openspec/specs or the archived change itself.
+        Ask before deleting anything you cannot show is unreferenced or generated.
+      - |
+        Check that .env.example lists every environment variable the code and render.yaml read,
+        with a comment for each, and no values. Check git status shows no secret, key file,
+        database dump or downloaded vendor file as untracked or staged.
+      - |
+        Do not commit or push the cleanup unless asked.

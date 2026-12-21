@@ -49,7 +49,6 @@ TRADE_TAGS = {
 AUTHOR = "agent"
 DEFAULT_LIQUIDITY = "liquid"
 CONTENT_HASH = "content_hash"
-REVIEW_PACKET = "review_packet"
 
 
 class InvalidRow(ValueError):
@@ -95,9 +94,13 @@ def _plain(value: Any) -> Any:
     return str(value)
 
 
+# Rank shifts when another name is booked, which is no change to this verdict.
+UNHASHED = ("id", "run_id", "skill_version", "priority_rank")
+
+
 def content_hash(columns: dict[str, Any]) -> str:
     """Identical inputs and config hash the same, so a rerun inserts nothing."""
-    body = {k: v for k, v in columns.items() if k not in ("id", "run_id", "skill_version")}
+    body = {k: v for k, v in columns.items() if k not in UNHASHED}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), default=_plain)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 

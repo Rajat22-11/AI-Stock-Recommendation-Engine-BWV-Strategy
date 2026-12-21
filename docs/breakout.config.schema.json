@@ -125,59 +125,18 @@
       "title": "Conviction",
       "type": "object"
     },
-    "CorporateActions": {
-      "additionalProperties": false,
-      "properties": {
-        "check": {
-          "title": "Check",
-          "type": "boolean"
-        },
-        "non_equity_series": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Non Equity Series",
-          "type": "array"
-        },
-        "page_limit": {
-          "maximum": 500,
-          "minimum": 1,
-          "title": "Page Limit",
-          "type": "integer"
-        },
-        "warn_types": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Warn Types",
-          "type": "array"
-        }
-      },
-      "required": [
-        "check",
-        "page_limit",
-        "warn_types",
-        "non_equity_series"
-      ],
-      "title": "CorporateActions",
-      "type": "object"
-    },
     "Data": {
       "additionalProperties": false,
       "properties": {
-        "allow_raw_missing_trigger": {
-          "title": "Allow Raw Missing Trigger",
-          "type": "boolean"
-        },
-        "calendar_cache_days": {
+        "calendar_window_days": {
           "minimum": 1,
-          "title": "Calendar Cache Days",
+          "title": "Calendar Window Days",
           "type": "integer"
         },
-        "corp_action_tolerance_pct": {
+        "corp_action_min_drop_pct": {
           "maximum": 100,
           "minimum": 0,
-          "title": "Corp Action Tolerance Pct",
+          "title": "Corp Action Min Drop Pct",
           "type": "number"
         },
         "lookback_calendar_days": {
@@ -191,6 +150,13 @@
           "title": "Max Null Bars",
           "type": "integer"
         },
+        "non_price_corp_codes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Non Price Corp Codes",
+          "type": "array"
+        },
         "partial_week_label": {
           "title": "Partial Week Label",
           "type": "string"
@@ -199,6 +165,14 @@
           "minimum": 1,
           "title": "Session Base",
           "type": "integer"
+        },
+        "short_sessions": {
+          "items": {
+            "format": "date",
+            "type": "string"
+          },
+          "title": "Short Sessions",
+          "type": "array"
         },
         "special_sessions": {
           "items": {
@@ -212,12 +186,13 @@
       "required": [
         "lookback_calendar_days",
         "session_base",
-        "corp_action_tolerance_pct",
         "max_null_bars",
-        "allow_raw_missing_trigger",
-        "calendar_cache_days",
+        "calendar_window_days",
+        "non_price_corp_codes",
+        "corp_action_min_drop_pct",
         "partial_week_label",
-        "special_sessions"
+        "special_sessions",
+        "short_sessions"
       ],
       "title": "Data",
       "type": "object"
@@ -416,6 +391,32 @@
       "title": "Flag",
       "type": "object"
     },
+    "FundamentalGate": {
+      "additionalProperties": false,
+      "properties": {
+        "lender": {
+          "$ref": "#/$defs/LenderRule"
+        },
+        "max_debt_to_equity": {
+          "exclusiveMinimum": 0,
+          "title": "Max Debt To Equity",
+          "type": "number"
+        },
+        "max_promoter_pledge_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Max Promoter Pledge Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_debt_to_equity",
+        "max_promoter_pledge_pct",
+        "lender"
+      ],
+      "title": "FundamentalGate",
+      "type": "object"
+    },
     "FundamentalGrade": {
       "additionalProperties": false,
       "properties": {
@@ -437,49 +438,29 @@
       "title": "FundamentalGrade",
       "type": "object"
     },
-    "Fundamentals": {
+    "GeminiSource": {
       "additionalProperties": false,
       "properties": {
-        "accel_quarters": {
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        },
+        "timeout_seconds": {
           "minimum": 1,
-          "title": "Accel Quarters",
+          "title": "Timeout Seconds",
           "type": "integer"
         },
-        "fetch_financials": {
-          "title": "Fetch Financials",
-          "type": "boolean"
-        },
-        "fetch_pledge_for_screen_names": {
-          "title": "Fetch Pledge For Screen Names",
-          "type": "boolean"
-        },
-        "low_base_pct": {
-          "maximum": 100,
-          "minimum": 0,
-          "title": "Low Base Pct",
-          "type": "number"
-        },
-        "other_income_flag_pct": {
-          "maximum": 100,
-          "minimum": 0,
-          "title": "Other Income Flag Pct",
-          "type": "number"
-        },
-        "quarters_to_fetch": {
-          "minimum": 1,
-          "title": "Quarters To Fetch",
-          "type": "integer"
+        "user_agent": {
+          "title": "User Agent",
+          "type": "string"
         }
       },
       "required": [
-        "fetch_financials",
-        "quarters_to_fetch",
-        "accel_quarters",
-        "other_income_flag_pct",
-        "low_base_pct",
-        "fetch_pledge_for_screen_names"
+        "base_url",
+        "user_agent",
+        "timeout_seconds"
       ],
-      "title": "Fundamentals",
+      "title": "GeminiSource",
       "type": "object"
     },
     "GradeA": {
@@ -544,25 +525,77 @@
       "title": "GradeDrop",
       "type": "object"
     },
-    "Holdings": {
+    "Grading": {
       "additionalProperties": false,
       "properties": {
-        "fetch_shareholding": {
-          "title": "Fetch Shareholding",
-          "type": "boolean"
-        },
-        "reclass_warn_pp": {
-          "maximum": 100,
+        "busy_retries": {
           "minimum": 0,
-          "title": "Reclass Warn Pp",
+          "title": "Busy Retries",
+          "type": "integer"
+        },
+        "busy_wait_seconds": {
+          "minimum": 0,
+          "title": "Busy Wait Seconds",
+          "type": "number"
+        },
+        "evidence_lookback_days": {
+          "minimum": 1,
+          "title": "Evidence Lookback Days",
+          "type": "integer"
+        },
+        "key_envs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Envs",
+          "type": "array"
+        },
+        "max_evidence_chars": {
+          "minimum": 1,
+          "title": "Max Evidence Chars",
+          "type": "integer"
+        },
+        "max_evidence_items": {
+          "minimum": 1,
+          "title": "Max Evidence Items",
+          "type": "integer"
+        },
+        "max_reason_words": {
+          "minimum": 1,
+          "title": "Max Reason Words",
+          "type": "integer"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "prompt_file": {
+          "title": "Prompt File",
+          "type": "string"
+        },
+        "temperature": {
+          "maximum": 2,
+          "minimum": 0,
+          "title": "Temperature",
           "type": "number"
         }
       },
       "required": [
-        "fetch_shareholding",
-        "reclass_warn_pp"
+        "prompt_file",
+        "key_envs",
+        "models",
+        "temperature",
+        "max_reason_words",
+        "evidence_lookback_days",
+        "max_evidence_items",
+        "max_evidence_chars",
+        "busy_retries",
+        "busy_wait_seconds"
       ],
-      "title": "Holdings",
+      "title": "Grading",
       "type": "object"
     },
     "Http": {
@@ -694,10 +727,11 @@
           "title": "Overext Peaks To Measure",
           "type": "integer"
         },
-        "peak_window_weeks": {
-          "minimum": 1,
-          "title": "Peak Window Weeks",
-          "type": "integer"
+        "overext_reset_dist_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Overext Reset Dist Pct",
+          "type": "number"
         },
         "pivot_lookback_weeks": {
           "minimum": 1,
@@ -766,7 +800,7 @@
         "overext_peaks_to_measure",
         "overext_min_peaks",
         "overext_lookback_weeks",
-        "peak_window_weeks",
+        "overext_reset_dist_pct",
         "min_peak_dist_pct",
         "thin_turnover_cr",
         "turnover_sessions",
@@ -903,30 +937,165 @@
       "title": "LedgerMirror",
       "type": "object"
     },
-    "LocalRatio": {
+    "LenderGrade": {
       "additionalProperties": false,
       "properties": {
-        "kind": {
-          "enum": [
-            "last_close",
-            "sma_close",
-            "below_high_pct",
-            "avg_volume"
-          ],
-          "title": "Kind",
-          "type": "string"
+        "A": {
+          "$ref": "#/$defs/LenderGradeA"
         },
-        "sessions": {
-          "minimum": 1,
-          "title": "Sessions",
-          "type": "integer"
+        "B": {
+          "$ref": "#/$defs/LenderGradeB"
         }
       },
       "required": [
-        "kind",
-        "sessions"
+        "A",
+        "B"
       ],
-      "title": "LocalRatio",
+      "title": "LenderGrade",
+      "type": "object"
+    },
+    "LenderGradeA": {
+      "additionalProperties": false,
+      "properties": {
+        "profit_growth_min": {
+          "title": "Profit Growth Min",
+          "type": "number"
+        },
+        "roe_min": {
+          "title": "Roe Min",
+          "type": "number"
+        },
+        "sales_growth_min": {
+          "title": "Sales Growth Min",
+          "type": "number"
+        }
+      },
+      "required": [
+        "roe_min",
+        "profit_growth_min",
+        "sales_growth_min"
+      ],
+      "title": "LenderGradeA",
+      "type": "object"
+    },
+    "LenderGradeB": {
+      "additionalProperties": false,
+      "properties": {
+        "growth_min": {
+          "title": "Growth Min",
+          "type": "number"
+        },
+        "roe_min": {
+          "title": "Roe Min",
+          "type": "number"
+        }
+      },
+      "required": [
+        "roe_min",
+        "growth_min"
+      ],
+      "title": "LenderGradeB",
+      "type": "object"
+    },
+    "LenderRule": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/LenderGrade"
+        },
+        "max_borrowings_to_equity": {
+          "exclusiveMinimum": 0,
+          "title": "Max Borrowings To Equity",
+          "type": "number"
+        },
+        "max_gross_npa_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Max Gross Npa Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_borrowings_to_equity",
+        "max_gross_npa_pct",
+        "grade"
+      ],
+      "title": "LenderRule",
+      "type": "object"
+    },
+    "McapitalSource": {
+      "additionalProperties": false,
+      "properties": {
+        "bank_industry_markers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Bank Industry Markers",
+          "type": "array"
+        },
+        "compare_batch_size": {
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Compare Batch Size",
+          "type": "integer"
+        },
+        "daily_call_budget": {
+          "minimum": 1,
+          "title": "Daily Call Budget",
+          "type": "integer"
+        },
+        "history_call_cap": {
+          "minimum": 0,
+          "title": "History Call Cap",
+          "type": "integer"
+        },
+        "key_envs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Envs",
+          "type": "array"
+        },
+        "nbfc_industry_markers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Nbfc Industry Markers",
+          "type": "array"
+        },
+        "screen_batch_size": {
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Screen Batch Size",
+          "type": "integer"
+        },
+        "screen_where_max_chars": {
+          "minimum": 1,
+          "title": "Screen Where Max Chars",
+          "type": "integer"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        },
+        "user_agent": {
+          "title": "User Agent",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "key_envs",
+        "user_agent",
+        "daily_call_budget",
+        "history_call_cap",
+        "compare_batch_size",
+        "screen_batch_size",
+        "screen_where_max_chars",
+        "nbfc_industry_markers",
+        "bank_industry_markers"
+      ],
+      "title": "McapitalSource",
       "type": "object"
     },
     "Midweek": {
@@ -978,6 +1147,43 @@
         "distribution"
       ],
       "title": "Midweek",
+      "type": "object"
+    },
+    "NseSource": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        },
+        "file_pause_seconds": {
+          "minimum": 0,
+          "title": "File Pause Seconds",
+          "type": "number"
+        },
+        "max_age_days": {
+          "minimum": 1,
+          "title": "Max Age Days",
+          "type": "integer"
+        },
+        "max_days_per_run": {
+          "minimum": 1,
+          "title": "Max Days Per Run",
+          "type": "integer"
+        },
+        "user_agent": {
+          "title": "User Agent",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_url",
+        "user_agent",
+        "max_age_days",
+        "file_pause_seconds",
+        "max_days_per_run"
+      ],
+      "title": "NseSource",
       "type": "object"
     },
     "Output": {
@@ -1065,115 +1271,6 @@
       "title": "PostFilters",
       "type": "object"
     },
-    "Predicate": {
-      "additionalProperties": false,
-      "properties": {
-        "op": {
-          "enum": [
-            ">",
-            "<",
-            ">=",
-            "<="
-          ],
-          "title": "Op",
-          "type": "string"
-        },
-        "ratio": {
-          "title": "Ratio",
-          "type": "string"
-        },
-        "ref": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Ref"
-        },
-        "value": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Value"
-        }
-      },
-      "required": [
-        "ratio",
-        "op"
-      ],
-      "title": "Predicate",
-      "type": "object"
-    },
-    "PromotionSweep": {
-      "additionalProperties": false,
-      "properties": {
-        "cron_utc": {
-          "title": "Cron Utc",
-          "type": "string"
-        },
-        "enabled": {
-          "title": "Enabled",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "enabled",
-        "cron_utc"
-      ],
-      "title": "PromotionSweep",
-      "type": "object"
-    },
-    "Quota": {
-      "additionalProperties": false,
-      "properties": {
-        "midweek_budget_calls": {
-          "minimum": 1,
-          "title": "Midweek Budget Calls",
-          "type": "integer"
-        },
-        "price_calls_max": {
-          "minimum": 0,
-          "title": "Price Calls Max",
-          "type": "integer"
-        },
-        "reserve_calls": {
-          "minimum": 0,
-          "title": "Reserve Calls",
-          "type": "integer"
-        },
-        "reserve_for_claude": {
-          "minimum": 0,
-          "title": "Reserve For Claude",
-          "type": "integer"
-        },
-        "shed_order": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Shed Order",
-          "type": "array"
-        }
-      },
-      "required": [
-        "reserve_calls",
-        "reserve_for_claude",
-        "price_calls_max",
-        "midweek_budget_calls",
-        "shed_order"
-      ],
-      "title": "Quota",
-      "type": "object"
-    },
     "Reviews": {
       "additionalProperties": false,
       "properties": {
@@ -1242,15 +1339,13 @@
           "title": "Min Rs",
           "type": "number"
         },
-        "page_limit": {
-          "maximum": 500,
-          "minimum": 1,
-          "title": "Page Limit",
-          "type": "integer"
-        },
-        "universe_index": {
-          "title": "Universe Index",
-          "type": "string"
+        "series": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Series",
+          "type": "array"
         },
         "weights": {
           "$ref": "#/$defs/RsWeights"
@@ -1260,8 +1355,7 @@
         }
       },
       "required": [
-        "universe_index",
-        "page_limit",
+        "series",
         "window_weeks",
         "weights",
         "min_rs",
@@ -1290,11 +1384,18 @@
           "minimum": 0,
           "title": "M6",
           "type": "number"
+        },
+        "m9": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "M9",
+          "type": "number"
         }
       },
       "required": [
         "m3",
         "m6",
+        "m9",
         "m12"
       ],
       "title": "RsWeights",
@@ -1317,11 +1418,17 @@
           "minimum": 1,
           "title": "M6",
           "type": "integer"
+        },
+        "m9": {
+          "minimum": 1,
+          "title": "M9",
+          "type": "integer"
         }
       },
       "required": [
         "m3",
         "m6",
+        "m9",
         "m12"
       ],
       "title": "RsWindows",
@@ -1337,6 +1444,10 @@
         "late_sweep": {
           "$ref": "#/$defs/LateSweep"
         },
+        "market_close": {
+          "title": "Market Close",
+          "type": "string"
+        },
         "midweek_days": {
           "items": {
             "enum": [
@@ -1351,9 +1462,6 @@
           "title": "Midweek Days",
           "type": "array"
         },
-        "promotion_sweep": {
-          "$ref": "#/$defs/PromotionSweep"
-        },
         "run_after_close": {
           "title": "Run After Close",
           "type": "string"
@@ -1364,8 +1472,8 @@
         }
       },
       "required": [
-        "promotion_sweep",
         "timezone",
+        "market_close",
         "run_after_close",
         "cron_utc",
         "midweek_days",
@@ -1377,86 +1485,12 @@
     "Screens": {
       "additionalProperties": false,
       "properties": {
-        "alert_q2": {
-          "items": {
-            "$ref": "#/$defs/Predicate"
-          },
-          "minItems": 1,
-          "title": "Alert Q2",
-          "type": "array"
-        },
-        "common": {
-          "items": {
-            "$ref": "#/$defs/Predicate"
-          },
-          "title": "Common",
-          "type": "array"
-        },
-        "local_ratios": {
-          "additionalProperties": {
-            "$ref": "#/$defs/LocalRatio"
-          },
-          "title": "Local Ratios",
-          "type": "object"
-        },
-        "max_deep_verify": {
-          "minimum": 1,
-          "title": "Max Deep Verify",
-          "type": "integer"
-        },
-        "max_rows": {
-          "minimum": 1,
-          "title": "Max Rows",
-          "type": "integer"
-        },
-        "order": {
-          "enum": [
-            "asc",
-            "desc"
-          ],
-          "title": "Order",
-          "type": "string"
-        },
-        "page_limit": {
-          "maximum": 50,
-          "minimum": 1,
-          "title": "Page Limit",
-          "type": "integer"
-        },
         "post_filters": {
           "$ref": "#/$defs/PostFilters"
-        },
-        "screen_drift_max_pct": {
-          "maximum": 100,
-          "minimum": 0,
-          "title": "Screen Drift Max Pct",
-          "type": "number"
-        },
-        "sort": {
-          "title": "Sort",
-          "type": "string"
-        },
-        "trigger_q1": {
-          "items": {
-            "$ref": "#/$defs/Predicate"
-          },
-          "minItems": 1,
-          "title": "Trigger Q1",
-          "type": "array"
         }
       },
       "required": [
-        "common",
-        "trigger_q1",
-        "alert_q2",
-        "sort",
-        "order",
-        "page_limit",
-        "max_rows",
-        "screen_drift_max_pct",
-        "local_ratios",
-        "post_filters",
-        "max_deep_verify"
+        "post_filters"
       ],
       "title": "Screens",
       "type": "object"
@@ -1597,6 +1631,31 @@
       "title": "SmaRefill",
       "type": "object"
     },
+    "Sources": {
+      "additionalProperties": false,
+      "properties": {
+        "gemini": {
+          "$ref": "#/$defs/GeminiSource"
+        },
+        "mcapital": {
+          "$ref": "#/$defs/McapitalSource"
+        },
+        "nse": {
+          "$ref": "#/$defs/NseSource"
+        },
+        "vigil": {
+          "$ref": "#/$defs/VigilSource"
+        }
+      },
+      "required": [
+        "gemini",
+        "mcapital",
+        "nse",
+        "vigil"
+      ],
+      "title": "Sources",
+      "type": "object"
+    },
     "Surveillance": {
       "additionalProperties": false,
       "properties": {
@@ -1642,55 +1701,6 @@
       "title": "Surveillance",
       "type": "object"
     },
-    "Tapetide": {
-      "additionalProperties": false,
-      "properties": {
-        "base_url": {
-          "title": "Base Url",
-          "type": "string"
-        },
-        "recommended_tokens": {
-          "minimum": 1,
-          "title": "Recommended Tokens",
-          "type": "integer"
-        },
-        "tokens": {
-          "items": {
-            "$ref": "#/$defs/TokenSource"
-          },
-          "minItems": 1,
-          "title": "Tokens",
-          "type": "array"
-        }
-      },
-      "required": [
-        "base_url",
-        "tokens",
-        "recommended_tokens"
-      ],
-      "title": "Tapetide",
-      "type": "object"
-    },
-    "TokenSource": {
-      "additionalProperties": false,
-      "properties": {
-        "env": {
-          "title": "Env",
-          "type": "string"
-        },
-        "label": {
-          "minLength": 1,
-          "title": "Label",
-          "type": "string"
-        }
-      },
-      "required": [
-        "label",
-        "env"
-      ],
-      "title": "TokenSource",
-      "type": "object"
-    },
     "Universe": {
       "additionalProperties": false,
       "properties": {
@@ -1701,6 +1711,17 @@
           "title": "Exclude Symbols",
           "type": "array"
         },
+        "min_coverage_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Min Coverage Pct",
+          "type": "number"
+        },
+        "min_market_cap_cr": {
+          "minimum": 0,
+          "title": "Min Market Cap Cr",
+          "type": "number"
+        },
         "min_median_turnover_cr": {
           "minimum": 0,
           "title": "Min Median Turnover Cr",
@@ -1710,14 +1731,49 @@
           "minimum": 0,
           "title": "Min Price",
           "type": "number"
+        },
+        "series": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Series",
+          "type": "array"
         }
       },
       "required": [
+        "min_market_cap_cr",
+        "series",
+        "min_coverage_pct",
         "min_price",
         "min_median_turnover_cr",
         "exclude_symbols"
       ],
       "title": "Universe",
+      "type": "object"
+    },
+    "VigilSource": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "title": "Base Url",
+          "type": "string"
+        },
+        "requests_per_minute": {
+          "minimum": 1,
+          "title": "Requests Per Minute",
+          "type": "integer"
+        },
+        "user_agent": {
+          "title": "User Agent",
+          "type": "string"
+        }
+      },
+      "required": [
+        "base_url",
+        "user_agent",
+        "requests_per_minute"
+      ],
+      "title": "VigilSource",
       "type": "object"
     },
     "Volume": {
@@ -1801,40 +1857,6 @@
       ],
       "title": "Volume",
       "type": "object"
-    },
-    "WhyGate": {
-      "additionalProperties": false,
-      "properties": {
-        "grace_hours": {
-          "minimum": 0,
-          "title": "Grace Hours",
-          "type": "integer"
-        },
-        "mode": {
-          "$ref": "#/$defs/WhyGateMode"
-        },
-        "packet_max_chars": {
-          "minimum": 1,
-          "title": "Packet Max Chars",
-          "type": "integer"
-        }
-      },
-      "required": [
-        "mode",
-        "grace_hours",
-        "packet_max_chars"
-      ],
-      "title": "WhyGate",
-      "type": "object"
-    },
-    "WhyGateMode": {
-      "enum": [
-        "review_required",
-        "auto_reduced",
-        "auto_full"
-      ],
-      "title": "WhyGateMode",
-      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -1850,23 +1872,20 @@
     "conviction": {
       "$ref": "#/$defs/Conviction"
     },
-    "corporate_actions": {
-      "$ref": "#/$defs/CorporateActions"
-    },
     "data": {
       "$ref": "#/$defs/Data"
     },
     "exit": {
       "$ref": "#/$defs/Exit"
     },
+    "fundamental_gate": {
+      "$ref": "#/$defs/FundamentalGate"
+    },
     "fundamental_grade": {
       "$ref": "#/$defs/FundamentalGrade"
     },
-    "fundamentals": {
-      "$ref": "#/$defs/Fundamentals"
-    },
-    "holdings": {
-      "$ref": "#/$defs/Holdings"
+    "grading": {
+      "$ref": "#/$defs/Grading"
     },
     "http": {
       "$ref": "#/$defs/Http"
@@ -1885,9 +1904,6 @@
     },
     "output": {
       "$ref": "#/$defs/Output"
-    },
-    "quota": {
-      "$ref": "#/$defs/Quota"
     },
     "reviews": {
       "$ref": "#/$defs/Reviews"
@@ -1910,6 +1926,9 @@
     "shadow": {
       "$ref": "#/$defs/Shadow"
     },
+    "sources": {
+      "$ref": "#/$defs/Sources"
+    },
     "strategy": {
       "const": "breakout",
       "title": "Strategy",
@@ -1917,9 +1936,6 @@
     },
     "surveillance": {
       "$ref": "#/$defs/Surveillance"
-    },
-    "tapetide": {
-      "$ref": "#/$defs/Tapetide"
     },
     "universe": {
       "$ref": "#/$defs/Universe"
@@ -1931,24 +1947,22 @@
     },
     "volume": {
       "$ref": "#/$defs/Volume"
-    },
-    "why_gate": {
-      "$ref": "#/$defs/WhyGate"
     }
   },
   "required": [
     "version",
     "config_date",
     "strategy",
-    "tapetide",
+    "sources",
+    "grading",
     "http",
-    "quota",
     "ledger_mirror",
     "data",
     "indicators",
     "universe",
     "screens",
     "fundamental_grade",
+    "fundamental_gate",
     "setup",
     "volume",
     "rs",
@@ -1958,10 +1972,6 @@
     "exit",
     "kill_switch",
     "surveillance",
-    "corporate_actions",
-    "fundamentals",
-    "holdings",
-    "why_gate",
     "midweek",
     "reviews",
     "schedule",

@@ -1,0 +1,43 @@
+# Task 1.1: prove the free sources answer a GitHub-hosted runner. Manual only; reads, never writes.
+name: source-check
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request each source
+        shell: bash
+        run: |
+          set -u
+          agent="breakout-runner/1.0"
+          failed=0
+          fetch() {  # name url -> 0 when the source returns data
+            code=$(curl -sS -m 30 -A "$agent" -o body -w '%{http_code}' "$2" || echo 000)
+            size=$(stat -c %s body 2>/dev/null || echo 0)
+            echo "$1: HTTP $code, $size bytes"
+            [ "$code" = 200 ] && [ "$size" -gt 100 ]
+          }
+          # NSE files exist only for trading days: take the newest of the last ten.
+          day=""
+          for back in $(seq 0 10); do
+            candidate=$(TZ=Asia/Kolkata date -d "-$back day" +%d%m%y)
+            if fetch "NSE PR zip $candidate" \
+              "https://nsearchives.nseindia.com/archives/equities/bhavcopy/pr/PR$candidate.zip"; then
+              day=$candidate; break
+            fi
+          done
+          [ -n "$day" ] || failed=1
+          [ -z "$day" ] || fetch "NSE REG1_IND" \
+            "https://nsearchives.nseindia.com/content/cm/REG1_IND$day.csv" || failed=1
+          fetch "NSE sec_list" \
+            "https://nsearchives.nseindia.com/content/equities/sec_list.csv" || failed=1
+          fetch "Vigil pledge" \
+            "https://api.tigzig.com/vigil/v1/company/RELIANCE?tables=pledge_data" || failed=1
+          exit $failed

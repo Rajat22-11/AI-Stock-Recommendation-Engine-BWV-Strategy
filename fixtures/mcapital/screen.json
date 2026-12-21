@@ -1,0 +1,136 @@
+{
+ "mode": "companies",
+ "applied": {
+  "where": "(nse = \"DIACABS\" or nse = \"KEI\" or nse = \"RELIANCE\" or nse = \"BAJFINANCE\")",
+  "sort": {
+   "by": "marketCapCr",
+   "order": "desc"
+  },
+  "limit": 4,
+  "fieldsUsed": [
+   "marketCapCr",
+   "nse"
+  ],
+  "universe": 5727
+ },
+ "matched": 4,
+ "shown": 4,
+ "columns": {
+  "nse": "nse",
+  "model": "model",
+  "industry": "industry",
+  "debtToEquity": "Debt / equity (x)",
+  "roce": "ROCE (%)",
+  "roe": "ROE (%)",
+  "promoterPct": "Promoter holding (%)",
+  "negativeNetWorth": "Negative net worth (boolean)",
+  "redFlagCount": "Red flags (count) (count)",
+  "latestQuarter": "latestQuarter",
+  "marketCapCr": "Market cap (₹ Cr)"
+ },
+ "companies": [
+  {
+   "name": "Reliance Industries",
+   "nse": "RELIANCE",
+   "bse": "500325",
+   "sector": "Petroleum Products",
+   "industry": "Refineries & Marketing",
+   "size": "large",
+   "segment": "Mainboard",
+   "model": "standard",
+   "page": "https://mcapital.in/company/reliance-industries?utm_source=ai_assistant&utm_medium=mcp",
+   "debtToEquity": 0.43,
+   "roce": 10,
+   "roe": 9,
+   "promoterPct": 50.44,
+   "negativeNetWorth": false,
+   "redFlagCount": 0,
+   "latestQuarter": "Sep 2026",
+   "marketCapCr": 1735142.12,
+   "greenFlags": [
+    "strong_results"
+   ]
+  },
+  {
+   "name": "Bajaj Finance",
+   "nse": "BAJFINANCE",
+   "bse": "500034",
+   "sector": "Finance",
+   "industry": "Non Banking Financial Company (NBFC)",
+   "size": "large",
+   "segment": "Mainboard",
+   "model": "lender",
+   "page": "https://mcapital.in/company/bajaj-finance?utm_source=ai_assistant&utm_medium=mcp",
+   "roe": 18,
+   "promoterPct": 54.67,
+   "redFlagCount": 0,
+   "latestQuarter": "Sep 2026",
+   "marketCapCr": 682364.89,
+   "greenFlags": [
+    "strong_results",
+    "very_positive"
+   ]
+  },
+  {
+   "name": "KEI Industries",
+   "nse": "KEI",
+   "bse": "517569",
+   "sector": "Industrial Products",
+   "industry": "Cables - Electricals",
+   "size": "mid",
+   "segment": "Mainboard",
+   "model": "standard",
+   "page": "https://mcapital.in/company/kei-industries?utm_source=ai_assistant&utm_medium=mcp",
+   "debtToEquity": 0.05,
+   "roce": 20,
+   "roe": 15,
+   "promoterPct": 35,
+   "negativeNetWorth": false,
+   "redFlagCount": 0,
+   "latestQuarter": "Sep 2026",
+   "marketCapCr": 35859.78,
+   "greenFlags": [
+    "strong_results"
+   ]
+  },
+  {
+   "name": "Diamond Power Infrastructure",
+   "nse": "DIACABS",
+   "bse": "522163",
+   "sector": "Electrical Equipment",
+   "industry": "Other Electrical Equipment",
+   "size": "small",
+   "segment": "Mainboard",
+   "model": "standard",
+   "page": "https://mcapital.in/company/diamond-power-infrastructure?utm_source=ai_assistant&utm_medium=mcp",
+   "debtToEquity": 2.54,
+   "roce": 10,
+   "promoterPct": 74.04,
+   "negativeNetWorth": false,
+   "redFlagCount": 0,
+   "latestQuarter": "Sep 2026",
+   "marketCapCr": 24980.68,
+   "greenFlags": [
+    "big_order",
+    "strong_results"
+   ]
+  }
+ ],
+ "notes": [
+  "Fundamentals are as of each company's `latestQuarter`; results declared since may not be included yet.",
+  "A screen, not a recommendation. Check a company with get_company before drawing conclusions."
+ ],
+ "meta": {
+  "as_of": "2026-12-18T12:23:27.884Z",
+  "sources": [
+   "NSE/BSE prices",
+   "Company financial statements",
+   "Valuation history",
+   "NSE and BSE filings, read by AI",
+   "Credit rating agencies via BSE filings"
+  ],
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "disclaimer": "Data and analysis from Minerva Capital Research Solutions (SEBI-registered research analyst). Not investment advice."
+ }
+}

@@ -240,22 +240,25 @@ def structure_of(bars: list[WeeklyBar], t: int, ind: Indicators) -> bool | None:
 
 
 def extension_of(bars: list[WeeklyBar], t: int, ind: Indicators) -> Extension:
-    """I-11: this stock's own overextension threshold, from confirmed peaks only."""
+    """I-11: this stock's own overextension threshold, from completed stretches only. A stretch
+    starts at `min_peak_dist_pct` above the SMA and ends on the return to `overext_reset_dist_pct`,
+    so the run still in progress never sets its own bar."""
     sma_weeks = ind.sma_weeks[0]
     first = max(sma_weeks - 1, t - ind.overext_lookback_weeks)
-    series: dict[int, float] = {}
+    peaks: list[float] = []
+    peak: float | None = None
     for k in range(first, t + 1):
         d = dist_pct(bars[k].close, sma_of(bars, k, sma_weeks))
-        if d is not None:
-            series[k] = d
-    w = ind.peak_window_weeks
-    peaks = []
-    for k, d in series.items():
-        if k + w > t or d < ind.min_peak_dist_pct:
-            continue  # unconfirmed until the right side of the window has printed
-        around = [series[i] for i in range(k - w, k + w + 1) if i in series]
-        if d == max(around):
-            peaks.append(d)
+        if d is None:
+            continue
+        if peak is None:
+            if d >= ind.min_peak_dist_pct:
+                peak = d
+            continue
+        peak = max(peak, d)
+        if d <= ind.overext_reset_dist_pct:
+            peaks.append(peak)
+            peak = None
     recent = tuple(peaks[-ind.overext_peaks_to_measure :])
     if len(recent) < ind.overext_min_peaks:
         return Extension(None, recent)
@@ -341,10 +344,7 @@ def atr_pct_of(
         return atr / daily[-1].close * 100, False
     if len(weekly) < ind.atr_period + 1:
         return None, False
-    proxies = [
-        DailyBar(w.last_date, w.open, w.high, w.low, w.close, None, w.volume, int(w.volume))
-        for w in weekly
-    ]
+    proxies = [DailyBar(w.last_date, w.open, w.high, w.low, w.close, w.volume) for w in weekly]
     weekly_atr = wilder_atr(proxies, ind.atr_period)
     return weekly_atr / ind.atr_weekly_to_daily_ratio / weekly[-1].close * 100, True
 

@@ -1,0 +1,306 @@
+{
+ "company": {
+  "name": "Bajaj Finance",
+  "companyId": "S0003015",
+  "nse": "BAJFINANCE",
+  "bse": "500034",
+  "isin": "INE296A01032",
+  "sector": "Finance",
+  "industry": "Non Banking Financial Company (NBFC)",
+  "segment": "Mainboard",
+  "page": "https://mcapital.in/company/bajaj-finance?utm_source=ai_assistant&utm_medium=mcp"
+ },
+ "summary": {
+  "quote": {
+   "price": 1086.7,
+   "change": 11.1,
+   "changePct": 1.03,
+   "high52w": 1176.4,
+   "low52w": 787.9,
+   "asOf": "2026-12-18T09:59:59.000Z"
+  },
+  "valuation": {
+   "marketCapCr": 682364.89,
+   "pe": {
+    "current": 31.3,
+    "median5y": 34,
+    "min5y": 26.4,
+    "max5y": 95,
+    "eps": 35.14
+   },
+   "pb": 5.85,
+   "dividendYield": 0.5,
+   "roe": 18,
+   "debtToEquity": 3.23
+  },
+  "vsIndustry": {
+   "name": "Non Banking Financial Company (NBFC)",
+   "slug": "non-banking-financial-company-nbfc",
+   "companies": 292,
+   "pe": {
+    "value": 31.3,
+    "median": 23,
+    "rank": 165,
+    "of": 286
+   },
+   "salesYoy": {
+    "value": 22.8,
+    "median": 19.2,
+    "rank": 115,
+    "of": 256
+   },
+   "profitYoy": {
+    "value": 28.7,
+    "median": 7.6,
+    "rank": 76,
+    "of": 200
+   },
+   "ret3m": {
+    "value": 3.4,
+    "median": -3.7,
+    "rank": 86,
+    "of": 282
+   },
+   "mcapCr": {
+    "value": 682364.9,
+    "median": 42.8,
+    "rank": 1,
+    "of": 271
+   }
+  },
+  "checks": {
+   "results": {
+    "quarter": "Sep 2026",
+    "sales": 24546,
+    "profit": 6367,
+    "profitYearAgo": 4948,
+    "salesYoy": 22.8,
+    "profitYoy": 28.7,
+    "profitQoq": 4.7,
+    "loss": false,
+    "salesStreak": 8,
+    "bestIn": 8
+   },
+   "promoters": {
+    "quarter": "Sep 2026",
+    "since": "Sep 2025",
+    "stake": 54.67,
+    "stakeBefore": 54.67,
+    "change": 0,
+    "institutions": 36.74,
+    "institutionsChange": 0.38
+   },
+   "valuation": {
+    "pe": 31.3,
+    "median": 41.8,
+    "low": 28.9,
+    "high": 51.3,
+    "percentile": 26,
+    "years": 5
+   },
+   "dilution": {
+    "issues": 2,
+    "newShares": 228292682,
+    "pct": 3.8,
+    "raisedCr": 23400,
+    "toPromoters": false,
+    "pendingWarrants": 114851480,
+    "lastIssue": {
+     "date": "2026-11-17",
+     "price": 1025,
+     "instrument": "qip"
+    },
+    "priceNow": 1086.7,
+    "vsLastIssuePct": 6,
+    "planned": {
+     "date": "2026-11-11",
+     "instrument": "qip",
+     "stage": "issue_opened"
+    }
+   },
+   "borrowings": {
+    "lender": true
+   }
+  },
+  "credit": {
+   "current": [
+    {
+     "agency": "ICRA",
+     "rating": "[ICRA]AAA",
+     "outlook": "Stable",
+     "date": "2026-12-10",
+     "withdrawn": false
+    },
+    {
+     "agency": "CRISIL",
+     "rating": "Crisil AAA",
+     "outlook": "Stable",
+     "date": "2026-11-27",
+     "withdrawn": false
+    },
+    {
+     "agency": "CARE",
+     "rating": "CARE AAA",
+     "outlook": "Stable",
+     "date": "2026-04-06",
+     "withdrawn": false
+    },
+    {
+     "agency": "India Ratings",
+     "outlook": "Stable",
+     "date": "2026-03-10",
+     "withdrawn": true
+    }
+   ],
+   "health": {
+    "agencies": [
+     {
+      "agency": "ICRA",
+      "date": "2026-12-10",
+      "rating": "[ICRA]AAA",
+      "grade": "AAA",
+      "notch": 0,
+      "outlook": "Stable",
+      "creditEnhanced": false
+     },
+     {
+      "agency": "CRISIL",
+      "date": "2026-11-27",
+      "rating": "Crisil AAA",
+      "grade": "AAA",
+      "notch": 0,
+      "outlook": "Stable",
+      "creditEnhanced": false
+     },
+     {
+      "agency": "CARE",
+      "date": "2026-04-06",
+      "rating": "CARE AAA",
+      "grade": "AAA",
+      "notch": 0,
+      "outlook": "Stable",
+      "creditEnhanced": false
+     },
+     {
+      "agency": "India Ratings",
+      "date": "2026-03-10",
+      "rating": "IND AAA",
+      "grade": "AAA",
+      "notch": 0,
+      "outlook": "Stable",
+      "creditEnhanced": false,
+      "excluded": "withdrawn"
+     }
+    ],
+    "split": {
+     "gap": 0,
+     "disagree": false,
+     "crossesInvestmentGrade": false,
+     "best": {
+      "agency": "ICRA",
+      "grade": "AAA"
+     },
+     "worst": {
+      "agency": "CARE",
+      "grade": "AAA"
+     }
+    },
+    "scale": [
+     "AAA",
+     "AA+"
+    ],
+    "staleMonths": 18
+   }
+  },
+  "indices": [
+   {
+    "slug": "nifty-50",
+    "name": "Nifty 50",
+    "page": "https://mcapital.in/indices/nifty-50?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   {
+    "slug": "nifty-100",
+    "name": "Nifty 100",
+    "page": "https://mcapital.in/indices/nifty-100?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   {
+    "slug": "nifty-200",
+    "name": "Nifty 200",
+    "page": "https://mcapital.in/indices/nifty-200?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   {
+    "slug": "nifty-500",
+    "name": "Nifty 500",
+    "page": "https://mcapital.in/indices/nifty-500?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   {
+    "slug": "nifty-total-market",
+    "name": "Nifty Total Market",
+    "page": "https://mcapital.in/indices/nifty-total-market?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   {
+    "slug": "nifty-largemidcap-250",
+    "name": "Nifty LargeMidcap 250",
+    "page": "https://mcapital.in/indices/nifty-largemidcap-250?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   {
+    "slug": "nifty-financial-services",
+    "name": "Nifty Financial Services",
+    "page": "https://mcapital.in/indices/nifty-financial-services?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   {
+    "slug": "nifty-services-sector",
+    "name": "Nifty Services Sector",
+    "page": "https://mcapital.in/indices/nifty-services-sector?utm_source=ai_assistant&utm_medium=mcp"
+   }
+  ],
+  "about": "Bajaj Finance Ltd. is an India-based non-banking financial company (NBFC). The Company is mainly engaged in the business of lending and accepting deposits. It has a diversified lending portfolio across retail, small and medium-sized enterprises (SMEs) and commercial customers with a presence in both urban and rural India. It also accepts public and corporate deposits and offers a variety of financial service products to its customers. Its products include Consumer Finance, Commercial Lending, SME Finance, Investment, Corporate Finance, and Financial Institutions Lending. Its Consumer Finance i",
+  "dataAsOf": {
+   "price": {
+    "asOf": "2026-12-18T09:59:59.000Z",
+    "source": "NSE/BSE prices"
+   },
+   "pe": {
+    "date": "2026-12-16",
+    "source": "Valuation history",
+    "formula": "price / TTM EPS"
+   },
+   "financials": {
+    "source": "Company financial statements (as reported, compiled)",
+    "basis": "consolidated",
+    "fetchedAt": "2026-10-23T01:30:23.631978+00:00",
+    "latestQuarter": {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "ageDays": 79
+    },
+    "latestFiscalYear": {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31"
+    }
+   },
+   "newerResultsFiling": {
+    "filedAt": "2026-11-07 16:41:29",
+    "headline": "Bajaj Finance posted 28% H1 profit growth on 26% AUM growth with better asset quality and lined up Rs 17,500 cr growth capital.",
+    "document": "https://nsearchives.nseindia.com/corporate/BAJFINANCE_07112026162848_Half_yearly_communication_Signed.pdf"
+   }
+  }
+ },
+ "notes": [
+  "Bajaj Finance: a results filing on 2026-11-07 is newer than these financials (latest quarter Sep 2026). Its numbers are not in the tables yet; read the filing with get_company (include filings), or the `newerResultsFiling.document` link."
+ ],
+ "meta": {
+  "as_of": "2026-12-18T09:59:59.000Z",
+  "sources": [
+   "NSE/BSE prices",
+   "Company financial statements",
+   "Valuation history",
+   "NSE and BSE filings, read by AI",
+   "Credit rating agencies via BSE filings",
+   "Minerva Capital Research Solutions"
+  ],
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "disclaimer": "Data and analysis from Minerva Capital Research Solutions (SEBI-registered research analyst). Not investment advice."
+ }
+}

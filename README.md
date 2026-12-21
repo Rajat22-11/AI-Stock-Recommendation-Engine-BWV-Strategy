@@ -17,18 +17,16 @@ Set these in a local `.env` file (copy `.env.example`; it is git-ignored) and as
 
 | Variable | Used for |
 |---|---|
-| `TAPETIDE_TOKEN` | First Tapetide token (`primary`) |
-| `TAPETIDE_TOKEN_2` | Second Tapetide token (`secondary`) |
-| `TAPETIDE_TOKEN_3` | Third Tapetide token (`tertiary`) |
+| `MCAPITAL_API_KEY` | MCapital MCP key: fundamentals and adjusted price history |
+| `MCAPITAL_API_KEY_2` | Fallback MCapital key, used when the first is spent or rejected |
+| `GEMINI_API_KEY_1`, `_2`, `_3` | Gemini free-tier keys for why-grading, tried in order; at least one is needed |
 | `SUPABASE_DB_URL` | Postgres connection for the tracker. Shadow runs only read through it |
 | `BREAKOUT_TEST_DB_URL` | Disposable Postgres for contract tests; **every test drops its schema**. Never point this at the tracker |
-
-See [docs/tapetide-tokens.md](docs/tapetide-tokens.md) for how the tokens are used.
 
 ## Everyday commands
 
 ```bash
-python -m breakout_runner.cli check-config     # validate the config, list token variables; no network
+python -m breakout_runner.cli check-config     # validate the config, list key variables; no network
 pytest -q                                      # all tests; database tests skip without BREAKOUT_TEST_DB_URL
 python -m breakout_runner.cli run --dry-run    # today's mode, writing only to out/
 python tools/check_literals.py                 # no strategy numbers outside the config
@@ -55,6 +53,6 @@ Every tunable lives in `config/breakout.config.yaml`. Edit it, bump `config_date
 config/    breakout.config.yaml, the only home of tunable numbers
 src/       config -> client -> data -> indicators -> intake/rules -> writer (one-way)
 fixtures/  real ACMESOLAR bars for the golden tests
-tools/     literal lint, schema export, REST smoke test
-docs/      Tapetide OpenAPI spec, token guide, config schema
+tools/     literal lint, schema export
+docs/      operations guide, config schema
 ```

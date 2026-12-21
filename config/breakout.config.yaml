@@ -4,18 +4,47 @@
 # Tags: [skill] straight from the skill; [decision] a choice, challenge it;
 #       [silent] the skill gives no number; [unverified] not confirmed against the live API.
 version: 3
-config_date: 2026-11-06            # part of the skill_versions stamp; bump with each edit
+config_date: 2026-12-17            # part of the skill_versions stamp; bump with each edit
 strategy: breakout
 
-tapetide:
-  base_url: https://api.tapetide.com
-  # Used strictly in this order; next token only when the active one is exhausted.
-  # `env` names an environment variable. Never put a token value in this file.
-  tokens:
-    - {label: primary, env: TAPETIDE_TOKEN}
-    - {label: secondary, env: TAPETIDE_TOKEN_2}
-    - {label: tertiary, env: TAPETIDE_TOKEN_3}
-  recommended_tokens: 3
+grading:                           # why-quality grade, Gemini free tier
+  prompt_file: config/why_grade_prompt.txt
+  key_envs: [GEMINI_API_KEY_1, GEMINI_API_KEY_2, GEMINI_API_KEY_3]  # separate projects
+  models: [gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite]  # tried in order
+  temperature: 0                   # ignored by gemini-3.6-flash and newer
+  max_reason_words: 60
+  evidence_lookback_days: 30
+  max_evidence_items: 40
+  max_evidence_chars: 600
+  busy_retries: 2                  # a 503 means the model is busy, so wait and ask the same key again
+  busy_wait_seconds: 3
+
+sources:
+  gemini:
+    base_url: https://generativelanguage.googleapis.com
+    user_agent: breakout-runner/1.0
+    timeout_seconds: 90
+  mcapital:                        # fundamentals; personal API key over MCP-over-HTTP
+    url: https://api.mcapital.in/mcp
+    key_envs: [MCAPITAL_API_KEY, MCAPITAL_API_KEY_2]   # tried in order; the next takes over when one is spent or rejected
+    user_agent: breakout-runner/1.0
+    daily_call_budget: 80          # free tier allows 100 tool calls per 24 hours; keep a margin; applies to each key
+    history_call_cap: 30           # price-history calls per run; fundamentals always keep the rest
+    compare_batch_size: 20         # tool maximum
+    screen_batch_size: 100         # tool maximum rows
+    screen_where_max_chars: 600    # tool maximum length of the filter text
+    nbfc_industry_markers: [NBFC, Non Banking, Housing Finance]   # checked first
+    bank_industry_markers: [Bank]
+  nse:                             # daily static files
+    base_url: https://nsearchives.nseindia.com
+    user_agent: breakout-runner/1.0
+    max_age_days: 7                # older than this is unknown, never clear
+    file_pause_seconds: 1          # between archive files, to stay a polite client
+    max_days_per_run: 120          # backfill steps; a run fetches at most this many days
+  vigil:                           # promoter pledge, latest filed quarter only
+    base_url: https://api.tigzig.com/vigil/v1
+    user_agent: breakout-runner/1.0
+    requests_per_minute: 30
 
 http:
   retries: 3
@@ -23,14 +52,6 @@ http:
   timeout_seconds: 30
   burst_per_minute: 60             # [unverified] the API publishes no number; 429 still honoured
   max_rate_limit_waits: 5
-
-quota:
-  reserve_calls: 5
-  reserve_for_claude: 8            # same token serves MCP sessions
-  price_calls_max: 20              # O-06
-  midweek_budget_calls: 25
-  # Shed first to last when quota is short. Open-position bars are never sheddable.
-  shed_order: [financials, pledge, surveillance, alert_screen, deep_verify]
 
 ledger_mirror:                     # C-03: must equal Supabase `config`; runner aborts on a diff
   paper_capital: 1000000
@@ -47,12 +68,16 @@ ledger_mirror:                     # C-03: must equal Supabase `config`; runner 
 data:
   lookback_calendar_days: 840      # D4: one daily call; 104w correction + 13w SMA history
   session_base: 5                  # I-03 volume x 5/sessions
-  corp_action_tolerance_pct: 0.5   # D-08
   max_null_bars: 1                 # D-09
-  allow_raw_missing_trigger: false # D-08
-  calendar_cache_days: 30          # D-03
+  calendar_window_days: 400        # D-03: weekdays asked about; covers 52 weeks plus the volume window
   partial_week_label: PARTIAL
-  special_sessions: []             # weekend sessions (YYYY-MM-DD); the holiday route does not list them
+  non_price_corp_codes: [XD, XI]   # [decision] dividend and interest do not move the price series
+  corp_action_min_drop_pct: 15     # [decision] a flagged day must fall this far from the previous close to count as a split, bonus or demerger; smaller ones need no adjusted history
+  special_sessions: []             # full weekend sessions; the archive has no weekend entry to tell
+  short_sessions:                  # Muhurat dates; the archive cannot tell a short session
+    - 2024-11-01
+    - 2025-10-21
+    - 2026-11-08
 
 indicators:
   sma_weeks: [13, 26, 39, 52]      # [skill] stacked test 13>26>39>52
@@ -71,8 +96,8 @@ indicators:
   overext_peaks_to_measure: 3      # [skill]
   overext_min_peaks: 2             # [decision]
   overext_lookback_weeks: 104      # [decision]
-  peak_window_weeks: 3             # [decision]
-  min_peak_dist_pct: 10            # [decision]
+  min_peak_dist_pct: 10            # [decision] a stretch starts this far above the SMA
+  overext_reset_dist_pct: 2        # [decision] and is complete once back within this
   thin_turnover_cr: 5              # [skill tracker protocol]
   turnover_sessions: 20            # I-10
   circuit_window_sessions: 20      # I-12
@@ -83,52 +108,36 @@ indicators:
   hh_hl_pivots: 2                  # [decision] I-14
 
 universe:
+  min_market_cap_cr: 1000          # [decision] every NSE stock above this, replacing the screens
+  series: [EQ, BE]
+  min_coverage_pct: 90             # [decision] share of selected names whose bars were read
   min_price: 30                    # backtest filter [skill]
   min_median_turnover_cr: 1.0      # backtest filter [skill]
   # InvITs and REITs: the screen has no series field. A run suggests additions from corporate actions.
   exclude_symbols: [ANZEN, CAPINVIT, INDUSINVIT, IRBIT, KRT, NDRINVIT, NHIT, NXST, PGINVIT, RIIT, SHREMINVIT, TVSINVIT]
 
 screens:
-  common:                          # [skill] applied to both Q1 and Q2
-    - {ratio: Market Capitalization, op: ">", value: 1000}
-    - {ratio: Volume 1year average, op: ">", value: 100000}
-    - {ratio: Debt to equity, op: "<", value: 3}
-    - {ratio: Pledged percentage, op: "<", value: 10}
-  trigger_q1:
-    - {ratio: Down from 52w high, op: "<", value: 4}
-    - {ratio: Current price, op: ">", ref: DMA 50}
-    - {ratio: DMA 50, op: ">", ref: DMA 200}
-    - {ratio: Volume 1week average, op: ">", ref: Volume 1year average}
-  alert_q2:
-    - {ratio: Down from 52w high, op: ">", value: 1.5}
-    - {ratio: Down from 52w high, op: "<", value: 5}
-    - {ratio: Volume 1week average, op: "<", ref: Volume 1year average}
-    - {ratio: Current price, op: ">", ref: DMA 50}
-    - {ratio: DMA 50, op: ">", ref: DMA 200}
-  sort: Return on capital employed
-  order: desc
-  page_limit: 50                   # REST max
-  max_rows: 100
-  screen_drift_max_pct: 10         # U-04
-  local_ratios:                    # U-04: recomputed from bars because ratio_values is mostly null
-    Current price: {kind: last_close, sessions: 1}
-    DMA 50: {kind: sma_close, sessions: 50}
-    DMA 200: {kind: sma_close, sessions: 200}
-    Down from 52w high: {kind: below_high_pct, sessions: 250}
-    Volume 1week average: {kind: avg_volume, sessions: 5}
-    Volume 1year average: {kind: avg_volume, sessions: 250}
   post_filters:                    # U-06 [skill]
     max_close_to_sma13_trigger: 1.15
     max_close_to_sma13_alert: 1.10
     max_daily_atr_pct_trigger: null   # null: triggers go to the risk.atr bands (half size, NO_GO)
     max_daily_atr_pct_alert: 4
     discard_if_below_52w_high_pct: 10
-  max_deep_verify: 8               # [skill]
 
 fundamental_grade:                 # U-05 [skill]; size/tie-break only, never a gate
   A: {roce_min: 20, profit_growth_min: 20, sales_growth_min: 15}
   B: {roce_min: 12, growth_min: 0}
   drop_if: {qtr_profit_lt: 0, profit_growth_lt: -30}
+
+fundamental_gate:                  # applied to triggered and near-pivot names only
+  max_debt_to_equity: 3            # [skill] non-lenders
+  max_promoter_pledge_pct: 10      # [skill] pledged shares of the promoter holding
+  lender:                          # [decision] proposed 2026-12-18, awaiting owner confirmation
+    max_borrowings_to_equity: 7    # NBFC and housing finance; BAJFINANCE reads 3.23
+    max_gross_npa_pct: 3           # NBFC and banks
+    grade:                         # lenders are graded on ROE; ROCE is not meaningful for them
+      A: {roe_min: 15, profit_growth_min: 20, sales_growth_min: 15}
+      B: {roe_min: 10, growth_min: 0}
 
 setup:
   textbook_correction_pct: 40      # [skill]
@@ -148,10 +157,12 @@ volume:
   loose_base_volume_multiple: 3.0  # [decision] S1-04 conviction only, not a gate
 
 rs:                                # R-01..R-05
-  universe_index: nifty-500
-  page_limit: 500
-  window_weeks: {m3: 13, m6: 26, m12: 52}   # I-13
-  weights: {m3: 0.5, m6: 0.25, m12: 0.25}   # [decision] skill 0.4/0.2/0.2/0.2 minus the 9M leg
+  # Matches the Market Strength rating the Claude routine uses: a percentile of the weighted
+  # 3/6/9/12-month return. Weights 0.4/0.2/0.2/0.2 ordered 16 sampled stocks as Market Strength
+  # does (Spearman 0.997 on 2026-12-21); dropping the 9-month leg gave 0.974.
+  series: [EQ]                     # [decision] ranked against every EQ name with a full year of bars
+  window_weeks: {m3: 13, m6: 26, m9: 39, m12: 52}   # I-13
+  weights: {m3: 0.4, m6: 0.2, m9: 0.2, m12: 0.2}    # [skill]
   min_rs: 80                       # [skill]
   ideal_rs: 90                     # [skill]
 
@@ -204,29 +215,6 @@ surveillance:
   max_age_days: 7                  # the route returns empty past this age
   page_limit: 1000                 # REST max; every framework fits in one unit
 
-corporate_actions:                 # one unit for the market-wide 30-day calendar
-  check: true
-  page_limit: 500
-  warn_types: [split, bonus]
-  non_equity_series: [IV, RR]
-
-fundamentals:                      # E-01..E-06
-  fetch_financials: true
-  quarters_to_fetch: 8
-  accel_quarters: 3
-  other_income_flag_pct: 30
-  low_base_pct: 20
-  fetch_pledge_for_screen_names: false
-
-holdings:                          # I-15 optional selection signal 6
-  fetch_shareholding: false
-  reclass_warn_pp: 5
-
-why_gate:                          # L-04
-  mode: auto_reduced               # review_required | auto_reduced | auto_full (test only)
-  grace_hours: 48
-  packet_max_chars: 6000
-
 midweek:
   quote_batch_size: 50             # /v1/quotes/live maximum
   near_trigger_pct: 3              # prompt: within 3% of the trigger
@@ -248,11 +236,11 @@ reviews:
 
 schedule:                          # E-13 IST
   timezone: Asia/Kolkata
+  market_close: "15:30"            # a run before this belongs to the previous day
   run_after_close: "19:30"
   cron_utc: "0 14 * * 1-5"         # keep .github/workflows in sync; CI checks it
   midweek_days: [MON, TUE, WED, THU]
   late_sweep: {enabled: true, cron_utc: "30 9 * * 6"}   # Saturday 15:00 IST stragglers
-  promotion_sweep: {enabled: true, cron_utc: "30 15 * * 0"}   # Sunday 21:00 IST: past the 48h grace, before Monday's open
 
 output:
   price_decimals: 2

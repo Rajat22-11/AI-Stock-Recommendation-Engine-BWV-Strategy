@@ -5,7 +5,6 @@ from dataclasses import replace
 
 import pytest
 
-from breakout_runner.client.endpoints import SignalRow
 from breakout_runner.data.bars import DailyBar, WeeklyBar
 from breakout_runner.indicators.weekly import compute_metrics
 from breakout_runner.rules.holdings import (
@@ -24,7 +23,6 @@ from breakout_runner.rules.midweek import (
     FridayItem,
     distribution_flags,
     evaluate_midweek,
-    new_high_names,
     read_friday_state,
     week_to_date,
 )
@@ -302,7 +300,7 @@ def test_midweek_holding_rows_are_provisional_and_labelled(cfg):
 def daily_week(volumes, closes, start="2026-11-02"):
     first = D(start)
     return [
-        DailyBar(first + dt.timedelta(days=i), c, c + 1, c - 1, c, c, float(v), v)
+        DailyBar(first + dt.timedelta(days=i), c, c + 1, c - 1, c, v)
         for i, (v, c) in enumerate(zip(volumes, closes, strict=True))
     ]
 
@@ -341,27 +339,31 @@ def metrics_for(week, cfg):
     return compute_metrics(bars, len(bars) - 1, cfg.indicators, cfg.data)
 
 
+PIVOT = 135.5  # the 52-week high of steady(70)
+
+
 def test_run_rate_40_percent_at_2_of_5_projects_100(cfg):
-    week = partial_week(95.0, 4000)
+    week = partial_week(95.0, 800)
     wtd = week_to_date(friday(), week, metrics_for(week, cfg), [], cfg)
+    assert wtd.required == 2000
     assert wtd.pct_of_required == 40 and wtd.projected_pct_of_required == 100
 
 
 def test_trigger_crossed_on_pace_is_a_provisional_entry_row(cfg):
-    week = partial_week(101.0, 6000, sessions=3)
+    week = partial_week(PIVOT + 1, 6000, sessions=3)
     d = evaluate_midweek(friday(), week, metrics_for(week, cfg), [], D("2026-11-04"), cfg)
     assert d.verdict == Verdict.ENTRY and d.provisional is True
     assert "PARTIAL (3 sessions)" in d.notes and d.raw["friday_signal_id"] == 99
 
 
 def test_trigger_crossed_behind_pace_is_wait(cfg):
-    week = partial_week(101.0, 500, sessions=3)
+    week = partial_week(PIVOT + 1, 500, sessions=3)
     d = evaluate_midweek(friday(), week, metrics_for(week, cfg), [], D("2026-11-04"), cfg)
     assert d.verdict == Verdict.WAIT and d.provisional is True
 
 
 def test_near_trigger_is_listed_with_the_alert(cfg):
-    week = partial_week(97.6, 1000)
+    week = partial_week(PIVOT * 0.976, 1000)
     wtd = week_to_date(friday(), week, metrics_for(week, cfg), [], cfg)
     assert wtd.to_trigger_pct == pytest.approx(2.4) and wtd.near_trigger is True
     d = evaluate_midweek(friday(), week, metrics_for(week, cfg), [], D("2026-11-03"), cfg)
@@ -424,14 +426,6 @@ def test_stale_or_missing_friday_state_is_reported():
     assert read_friday_state([], D("2026-11-03"), set(), 10) == ([], True)
     rows = [row(1, "OLD", "WAIT", "2026-10-01")]
     assert read_friday_state(rows, D("2026-11-03"), set(), 10) == ([], True)
-
-
-def test_new_highs_exclude_tracked_names():
-    def signal(symbol):
-        return SignalRow(symbol, "2026-11-03", ["near_52w_high"], 1.0, 1.0, 1.0, 1.0, 1.0)
-
-    rows = [signal("NEW"), signal("AAA")]
-    assert new_high_names(rows, {"AAA"}) == ["NEW"]
 
 
 def test_gain_note_follows_the_configured_trim(cfg, raw):

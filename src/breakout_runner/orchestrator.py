@@ -9,12 +9,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .client import AllTokensExhausted, ApiError, ServiceUnavailable, TapetideApi, TokenPool
-from .client.planner import ScanEstimate, plan_midweek, plan_scan, usable_quota
+from .client import ApiError, ServiceUnavailable
+from .client.nse import NseArchive, SourceFormatError
 from .config.ledger import check_mirror
 from .config.models import Config
-from .data.bars import OK, SymbolHistory, build_history, fetch_daily_bars
+from .data.bars import OK, SymbolHistory, build_history
 from .data.calendar import TradingCalendar
+from .data.market import Facts, MarketData
 from .indicators import rs
 from .indicators.weekly import (
     atr_pct_of,
@@ -28,28 +29,28 @@ from .intake.screens import (
     Q2,
     Candidate,
     SurveillanceState,
-    Verification,
-    corporate_action_warnings,
-    local_ratios,
-    merge_candidates,
-    non_equity_symbols,
     post_filter_reason,
     rank_candidates,
-    run_screen,
-    surveillance_state,
-    validate_ratio_names,
-    verify_rows,
 )
-from .intake.screens import build_query as query_of
-from .rules.entry import EntryInputs, evaluate_entry
-from .rules.fundamentals import analyse, holdings_trend
+from .intake.universe import UniverseReport, label
+from .rules.entry import (
+    NO_BASE,
+    EntryInputs,
+    classify_setup,
+    evaluate_entry,
+    is_triggered,
+)
+from .rules.fundamental_gate import gate
+from .rules.fundamental_gate import grade as fundamental_grade
 from .rules.holdings import HoldingInputs, Position, evaluate_holding, scope_positions
-from .rules.midweek import FridayItem, evaluate_midweek, new_high_names, read_friday_state
+from .rules.midweek import evaluate_midweek, read_friday_state
 from .rules.types import Decision, Verdict
+from .rules.why_grade import Evidence, Grade, Grader, figures_evidence, number_evidence
+from .units import WEEKEND_DAYS
+from .writer.audit import AuditRecord, verdict_entry
 from .writer.reviews import write_trade_reviews, write_weekly_review
-from .writer.rows import REVIEW_PACKET, signal_row
-from .writer.tracker import SUPERSEDED, UNCHANGED, Tracker
-from .writer.why import promote_due, review_packet
+from .writer.rows import signal_row
+from .writer.tracker import UNCHANGED, Tracker
 
 logger = logging.getLogger(__name__)
 
@@ -63,8 +64,7 @@ RATIONALE_VERDICTS = {Verdict.ENTRY, Verdict.ENTRY_REDUCED, Verdict.WAIT_ALERT}
 NOT_FINAL = "not_final"
 CONFIG_SHA = "config_sha256"
 LIVE_WRITES = "live_writes"
-EARNINGS_METRICS = ("revenue", "eps", "net_profit", "other_income")
-QUARTER = "quarter"
+PERCENT = 100
 MIDWEEK_DAY_NAMES = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 
@@ -74,6 +74,8 @@ class RunState:
     problems: list[str] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    verdicts: list[dict[str, Any]] = field(default_factory=list)
+    coverage: float | None = None
 
     def partial(self, problem: str) -> None:
         self.status = PARTIAL
@@ -86,8 +88,7 @@ class RunState:
 @dataclass
 class RunContext:
     config: Config
-    api: TapetideApi | None
-    pool: TokenPool | None
+    market: MarketData
     tracker: Tracker
     calendar: TradingCalendar
     today: dt.date
@@ -96,13 +97,18 @@ class RunContext:
     sha256: str
     trigger_id: str | None = None
     session_id: str | None = None
+    nse: NseArchive | None = None
+    grader: Grader | None = None
     state: RunState = field(default_factory=RunState)
     run_id: int = 0
     histories: dict[str, SymbolHistory] = field(default_factory=dict)
     excluded: set[int] = field(default_factory=set)
+    failed: set[str] = field(default_factory=set)
 
     def notes(self, **extra: Any) -> dict[str, Any]:
         live = self.tracker.live
+        if self.grader:
+            extra = {"prompt_sha256": self.grader.prompt_sha256, **extra}
         return {CONFIG_SHA: self.sha256, LIVE_WRITES: live, **extra}
 
 
@@ -115,17 +121,42 @@ def decide_mode(today: dt.date, calendar: TradingCalendar, config: Config) -> st
     return MIDWEEK if MIDWEEK_DAY_NAMES[today.weekday()] in config.schedule.midweek_days else None
 
 
+def asof_date(now: dt.datetime, config: Config) -> dt.date:
+    """The latest date whose session can be complete: today only once the market has closed."""
+    close = dt.time.fromisoformat(config.schedule.market_close)
+    return now.date() if now.time() >= close else now.date() - dt.timedelta(days=1)
+
+
+def resolve_run(
+    day: dt.date, calendar: TradingCalendar, config: Config
+) -> tuple[str | None, dt.date]:
+    """What to run and for which date. A trigger that lands on a closed day within two days of
+    the scan day runs that scan, so a late Friday job still covers Friday's week."""
+    mode = decide_mode(day, calendar, config)
+    if mode is None and not calendar.is_session(day):
+        for back in range(1, WEEKEND_DAYS + 1):
+            earlier = day - dt.timedelta(days=back)
+            if calendar.is_session(earlier) and calendar.is_full_scan_day(earlier):
+                return WEEKLY_SCAN, earlier
+    return mode, day
+
+
 def _history(ctx: RunContext, symbol: str) -> SymbolHistory | None:
-    """A failed symbol costs that symbol, not the run. Quota exhaustion still ends it."""
+    """A failed symbol costs that symbol, not the run; it is listed and lowers coverage."""
     if symbol in ctx.histories:
         return ctx.histories[symbol]
     cfg = ctx.config
     try:
-        bars = fetch_daily_bars(ctx.api, symbol, cfg.data.lookback_calendar_days, ctx.today)
+        found = ctx.market.bars(symbol, ctx.today)
     except (ApiError, ServiceUnavailable) as exc:
         ctx.state.partial(f"{symbol}: {exc}")
+        ctx.failed.add(symbol)
         return None
-    history = build_history(symbol, bars, ctx.calendar, ctx.today, cfg.data, cfg.indicators)
+    if found is None:
+        ctx.failed.add(symbol)
+        return None
+    history = build_history(symbol, found.bars, ctx.calendar, ctx.today, cfg.data, cfg.indicators)
+    history.flags |= set(found.gaps)
     ctx.histories[symbol] = history
     return history
 
@@ -150,14 +181,13 @@ def _positions(ctx: RunContext) -> list[Position]:
 
 def _write(ctx: RunContext, decision: Decision, source: str) -> None:
     cfg = ctx.config
-    if decision.verdict == Verdict.ENTRY and decision.provisional and source == WEEKLY_SCAN:
-        decision.raw[REVIEW_PACKET] = review_packet(decision, cfg.why_gate.packet_max_chars)
     rationale = decision.rationale if decision.verdict in RATIONALE_VERDICTS else None
     level = (decision.raw.get("conviction") or {}).get("level")
     confidence = getattr(cfg.reviews.confidence, level) if level else None
     row = signal_row(decision, source, ctx.version)
     result = ctx.tracker.write_signal(row, ctx.run_id, ctx.excluded, rationale, confidence)
     ctx.state.count(result.action)
+    ctx.state.verdicts.append(verdict_entry(decision, result.action))
 
 
 def _holding_decision(
@@ -170,7 +200,6 @@ def _holding_decision(
     t = len(history.weekly) - 1
     metrics = compute_metrics(history.weekly, t, cfg.indicators, cfg.data)
     turnover = median_turnover_cr(history.daily, cfg.indicators.turnover_sessions)
-    jump = _pledge_jump(ctx, p.symbol) if full_scan else None
     return evaluate_holding(
         HoldingInputs(
             position=p,
@@ -180,22 +209,10 @@ def _holding_decision(
             full_scan=full_scan,
             liquidity_tier=liquidity_tier(turnover, cfg.indicators),
             surveillance=surveillance.flags_for(p.symbol) if surveillance else None,
-            pledge_jump_pp=jump,
+            pledge_jump_pp=None,  # Vigil gives the latest quarter only
         ),
         cfg,
     )
-
-
-def _pledge_jump(ctx: RunContext, symbol: str) -> float | None:
-    if not ctx.config.surveillance.check:
-        return None
-    try:
-        rows = ctx.api.promoter_pledge(symbol)
-    except (ApiError, ServiceUnavailable):
-        return None
-    values = [r.promoter_pledged_pct for r in sorted(rows, key=lambda r: r.quarter_end)]
-    known = [v for v in values if v is not None]
-    return known[-1] - known[:-1][-1] if len(known) > 1 else None
 
 
 def _attach_measures(c: Candidate, history: SymbolHistory, config: Config) -> None:
@@ -205,43 +222,26 @@ def _attach_measures(c: Candidate, history: SymbolHistory, config: Config) -> No
     c.turnover_cr = median_turnover_cr(history.daily, ind.turnover_sessions)
 
 
-def _deep_verify(ctx: RunContext, c: Candidate) -> tuple[bool | None, bool | None, list[str]]:
-    """Paid checks for the top-ranked names. Unavailable is unknown, never a failure."""
-    cfg = ctx.config
-    accelerating = holdings = None
-    gaps: list[str] = []
-    try:
-        if cfg.fundamentals.fetch_financials:
-            rows = ctx.api.fundamentals(c.symbol, list(EARNINGS_METRICS), QUARTER)
-            trend = analyse(rows, cfg.fundamentals)
-            both = (trend.sales_accelerating, trend.earnings_accelerating)
-            accelerating = None if None in both else all(both)
-        if cfg.holdings.fetch_shareholding:
-            holdings, gaps = holdings_trend(ctx.api.shareholding(c.symbol), cfg.holdings)
-    except (ApiError, ServiceUnavailable) as exc:
-        gaps.append(f"deep verify: {exc.__class__.__name__}")
-    return accelerating, holdings, gaps
-
-
 def _entry_inputs(
     ctx: RunContext,
     c: Candidate,
     history: SymbolHistory,
     scores: list[float] | None,
     surveillance: SurveillanceState | None,
-    trusted: bool,
-    deep: tuple[bool | None, bool | None, list[str]],
+    facts: tuple[tuple[str, ...], tuple[str, ...], list[str]],
+    why: Grade | None = None,
 ) -> EntryInputs:
     cfg = ctx.config
     t = len(history.weekly) - 1
     atr, from_weekly = atr_pct_of(history.daily, history.weekly, cfg.indicators)
-    accelerating, holdings, gaps = deep
+    failed, unverified, gaps = facts
     return EntryInputs(
         symbol=c.symbol,
         metrics=c.metrics,
         signal_date=ctx.today,
         bar_complete=history.weekly[t].complete,
-        window_start=ctx.calendar.next_session(ctx.today),
+        # Never before the row exists, so a late run cannot back-date a fill.
+        window_start=ctx.calendar.next_session(max(ctx.today, asof_date(ctx.now, cfg))),
         window_end=ctx.calendar.window_end(ctx.today),
         quality=history.quality,
         flags=frozenset(history.flags | set(gaps)),
@@ -250,63 +250,87 @@ def _entry_inputs(
         liquidity_tier=liquidity_tier(c.turnover_cr, cfg.indicators),
         circuit_suspect=circuit_suspect(history.daily, cfg.indicators),
         rs=rs.percentile(rs.own_score(history.weekly, t, cfg.rs), scores),
-        accelerating=accelerating,
-        holdings_rising=holdings,
+        accelerating=None,  # MCapital gives the latest quarter's growth, not the series
+        holdings_rising=None,
         surveillance=surveillance.flags_for(c.symbol) if surveillance else None,
         grade=c.grade,
         screen=c.screen,
         priority_rank=c.rank,
-        screen_trusted=trusted,
+        why=why,
+        unverified=unverified,
+        failed_filters=failed,
     )
 
 
-def _universe_scores(ctx: RunContext) -> list[float] | None:
-    cfg = ctx.config.rs
-    try:
-        return rs.universe_scores(ctx.api.heatmap(cfg.universe_index, cfg.page_limit), cfg)
-    except (ApiError, ServiceUnavailable) as exc:
-        ctx.state.notes.append(f"RS unavailable: {exc}")
+def _grade(
+    ctx: RunContext, c: Candidate, history: SymbolHistory, facts: Facts | None = None
+) -> Grade | None:
+    """Only a completed, triggered breakout with a base is graded."""
+    if ctx.grader is None or not is_triggered(c.metrics, history.weekly[-1].complete, ctx.config):
         return None
+    if classify_setup(c.metrics, ctx.config) == NO_BASE:
+        return None
+    evidence = _evidence(ctx, c.symbol)
+    figures = figures_evidence(facts.fundamentals) if facts else None
+    if evidence is not None and figures is not None:
+        evidence = [figures, *evidence]
+    grade = ctx.grader.grade(c.symbol, evidence)
+    if grade.grade is None:
+        ctx.state.notes.append(f"{c.symbol}: {grade.reason}")
+    return grade
+
+
+def _evidence(ctx: RunContext, symbol: str) -> list[Evidence] | None:
+    """Recent announcements; None when they could not be read."""
+    cfg = ctx.config.grading
+    if ctx.nse is None:
+        return None
+    try:
+        found = ctx.nse.announcements(ctx.today, cfg.evidence_lookback_days, [symbol])
+    except (ApiError, ServiceUnavailable, SourceFormatError) as exc:
+        ctx.state.notes.append(f"{symbol}: announcements unavailable: {exc}")
+        return None
+    if found is None:
+        return None
+    return number_evidence([(a.date, a.text) for a in found[symbol]], cfg)
+
+
+def _universe_scores(ctx: RunContext) -> list[float] | None:
+    scores = ctx.market.rs_scores(ctx.today)
+    if not scores:
+        ctx.state.notes.append("RS unavailable: no scores from the stored bars")
+    return scores or None
 
 
 def _surveillance(ctx: RunContext, enabled: bool) -> SurveillanceState | None:
-    cfg = ctx.config.surveillance
-    if not enabled or not cfg.check:
+    if not enabled:
         return None
-    try:
-        return surveillance_state(ctx.api.surveillance(cfg.page_limit), ctx.today, cfg)
-    except (ApiError, ServiceUnavailable) as exc:
-        ctx.state.notes.append(f"Surveillance unavailable: {exc}")
-        return None
+    state = ctx.market.surveillance(ctx.today)
+    if state is None or not state.known:
+        ctx.state.notes.append("Surveillance unavailable")
+    return state
 
 
-def _corporate_actions(ctx: RunContext, held: list[str]) -> None:
-    cfg = ctx.config.corporate_actions
-    if not cfg.check:
-        return
-    try:
-        actions = ctx.api.corporate_actions(cfg.page_limit)
-    except (ApiError, ServiceUnavailable) as exc:
-        ctx.state.notes.append(f"Corporate actions unavailable: {exc}")
-        return
-    for symbol, lines in sorted(corporate_action_warnings(actions, held, cfg).items()):
-        ctx.state.notes.append(f"{symbol}: {'; '.join(lines)}")
-    unknown = non_equity_symbols(actions, cfg) - set(ctx.config.universe.exclude_symbols)
-    if unknown:
-        ctx.state.notes.append(f"Add to universe.exclude_symbols: {', '.join(sorted(unknown))}")
-
-
-def _verification(
-    ctx: RunContext, candidates: list[Candidate], predicates: list, screen: str
-) -> Verification:
-    cfg = ctx.config.screens
-    rows = [c.row for c in candidates if c.screen == screen and c.row is not None]
-    local = {
-        c.symbol: local_ratios(ctx.histories[c.symbol].daily, cfg.local_ratios)
-        for c in candidates
-        if c.symbol in ctx.histories
-    }
-    return verify_rows(rows, [*predicates, *cfg.common], cfg, local)
+def _filters(
+    ctx: RunContext, c: Candidate, facts: Facts | None
+) -> tuple[tuple[str, ...], tuple[str, ...], list[str]]:
+    """Failed filters, unreadable filters, and notes, from the fundamentals and pledge reads."""
+    cfg = ctx.config.fundamental_gate
+    failed: list[str] = []
+    unverified: list[str] = []
+    gaps: list[str] = []
+    if facts is None or facts.fundamentals is None:
+        unverified.append("fundamentals")
+    else:
+        result = gate(facts.fundamentals, cfg)
+        failed.extend(result.failed)
+        unverified.extend(result.unverified)
+        gaps.extend(result.notes)
+    if facts is None or facts.pledge_pct is None:
+        unverified.append("promoter pledge")
+    elif facts.pledge_pct >= cfg.max_promoter_pledge_pct:
+        failed.append(f"promoter pledge {facts.pledge_pct}%")
+    return tuple(failed), tuple(unverified), gaps
 
 
 def _evaluate_candidates(
@@ -314,11 +338,11 @@ def _evaluate_candidates(
     candidates: list[Candidate],
     scores: list[float] | None,
     surveillance: SurveillanceState | None,
-    trusted: dict[str, bool],
-    deep_limit: int,
     source: str,
+    book: bool = True,
 ) -> list[str]:
-    """Rank, deep-verify the top, evaluate and write. Returns the names now at ENTRY."""
+    """Rank, check the fundamentals of the labelled names, evaluate and write. Returns the
+    names now at ENTRY. With `book` false (coverage too low) nothing is written."""
     cfg = ctx.config
     kept = []
     for c in candidates:
@@ -329,23 +353,42 @@ def _evaluate_candidates(
         c.dropped = post_filter_reason(c, cfg) if history.quality == OK else None
         if c.dropped is None:
             kept.append(c)
+    facts = ctx.market.facts([c.symbol for c in kept]) if kept else {}
     entries = []
-    for position, c in enumerate(rank_candidates(kept)):
+    for c in rank_candidates(_graded(ctx, kept, facts)):
         history = ctx.histories[c.symbol]
-        deep = (None, None, [])
-        triggered = c.metrics.breakout_close and history.weekly[-1].complete
-        if position < deep_limit and triggered:
-            deep = _deep_verify(ctx, c)
-        inputs = _entry_inputs(
-            ctx, c, history, scores, surveillance, trusted.get(c.screen, True), deep
-        )
-        decision = evaluate_entry(inputs, cfg)
-        if decision is None:
+        check = _filters(ctx, c, facts.get(c.symbol))
+        if check[0] and c.screen == Q2:
+            ctx.state.notes.append(f"{c.symbol}: alert dropped, fails {', '.join(check[0])}")
             continue
-        if decision.verdict == Verdict.ENTRY:
+        why = _grade(ctx, c, history, facts.get(c.symbol))
+        inputs = _entry_inputs(ctx, c, history, scores, surveillance, check, why)
+        decision = evaluate_entry(inputs, cfg)
+        if decision is None or not book:
+            continue
+        if decision.verdict in (Verdict.ENTRY, Verdict.ENTRY_REDUCED):
             entries.append(c.symbol)
         _write(ctx, decision, source)
     return entries
+
+
+def _graded(ctx: RunContext, kept: list[Candidate], facts: dict[str, Facts]) -> list[Candidate]:
+    """Attach the fundamental grade. A loss or collapsing profit drops a name, as before."""
+    cfg = ctx.config
+    out = []
+    for c in kept:
+        snapshot = facts[c.symbol].fundamentals if c.symbol in facts else None
+        found = (
+            fundamental_grade(snapshot, cfg.fundamental_grade, cfg.fundamental_gate)
+            if snapshot
+            else "unknown"
+        )
+        if found is None:
+            ctx.state.notes.append(f"{c.symbol}: dropped, loss or collapsing profit")
+            continue
+        c.grade = found
+        out.append(c)
+    return out
 
 
 def _not_final(ctx: RunContext, candidates: list[Candidate], positions: list[Position]) -> list:
@@ -364,20 +407,9 @@ def _unfinished(ctx: RunContext, symbol: str) -> bool:
 
 
 def _capture_alert_bars(ctx: RunContext, already: set[str]) -> list[str]:
-    """Counterfactual bars for recent alert names, within the tracker's own call cap."""
-    cfg = ctx.config
-    wanted = ctx.tracker.recent_alert_symbols(ctx.today, cfg.output.alert_recent_weeks)
-    room = cfg.quota.price_calls_max - len(already)
-    captured = [s for s in wanted if s in ctx.histories and s not in already]
-    for symbol in wanted:
-        usable = usable_quota(ctx.pool.combined_remaining(), cfg.quota)
-        if room <= len(captured) or usable == 0:
-            break
-        if symbol in ctx.histories or symbol in already:
-            continue
-        if _history(ctx, symbol):
-            captured.append(symbol)
-    return captured
+    """Counterfactual bars for recent alert names, read from the stored bars."""
+    wanted = ctx.tracker.recent_alert_symbols(ctx.today, ctx.config.output.alert_recent_weeks)
+    return [s for s in wanted if s not in already and _history(ctx, s)]
 
 
 def _begin(ctx: RunContext, run_type: str, data_as_of: dt.date, **notes: Any) -> None:
@@ -409,120 +441,101 @@ def _summary(ctx: RunContext, lead: str) -> str:
 
 
 def _calls(ctx: RunContext) -> dict[str, Any]:
-    return ctx.pool.usage_report() if ctx.pool else {}
+    return ctx.market.usage() if ctx.market else {}
 
 
-def _promote(ctx: RunContext) -> None:
-    promoted, pending = promote_due(
-        ctx.tracker, ctx.run_id, ctx.now, ctx.today, ctx.calendar, ctx.config
-    )
-    if promoted:
-        ctx.state.notes.append(f"Promoted: {', '.join(promoted)}")
-    if pending:
-        ctx.state.notes.append(f"Awaiting review or grace: {', '.join(pending)}")
-    for _ in promoted:
-        ctx.state.count(SUPERSEDED)
+def _prepare(ctx: RunContext) -> None:
+    prepared = ctx.market.prepare(ctx.today)
+    ctx.state.notes.extend(prepared.notes)
+    for problem in prepared.problems:
+        ctx.state.partial(problem)
+
+
+def _labelled(ctx: RunContext, names: list[str], held: set[str]) -> list[Candidate]:
+    """Trigger and alert names among those with readable bars; held names are not candidates."""
+    out = []
+    for symbol in names:
+        history = _history(ctx, symbol)
+        if history is None or not history.weekly or symbol in held:
+            continue
+        t = len(history.weekly) - 1
+        metrics = compute_metrics(history.weekly, t, ctx.config.indicators, ctx.config.data)
+        found = label(metrics, ctx.config)
+        if found:
+            out.append(Candidate(symbol, found, "unknown", None))
+    return out
 
 
 def run_full_scan(ctx: RunContext) -> RunState:
-    cfg, api, state = ctx.config, ctx.api, ctx.state
+    cfg, state = ctx.config, ctx.state
     _begin(ctx, WEEKLY_SCAN, ctx.today)
-    q1_rows: list = []
-    q2_rows: list = []
     candidates: list[Candidate] = []
     positions: list[Position] = []
     extra: dict[str, Any] = {}
-    try:
-        ctx.api.client.refresh_usage()
-        validate_ratio_names(cfg.screens, api.screen_field_names())
-        q1_rows = run_screen(api, query_of(cfg.screens.trigger_q1, cfg.screens.common), cfg.screens)
-        q2_rows = run_screen(api, query_of(cfg.screens.alert_q2, cfg.screens.common), cfg.screens)
-        positions = _positions(ctx)
-        held = {p.symbol for p in positions}
-        merged, dropped = merge_candidates(
-            q1_rows, q2_rows, cfg.fundamental_grade, set(cfg.universe.exclude_symbols)
+    _prepare(ctx)
+    eligible = ctx.market.eligible(ctx.today)
+    if eligible is None:
+        state.partial("market cap file unavailable: no universe, nothing evaluated")
+        ctx.tracker.close_run(
+            ctx.run_id, state.status, _summary(ctx, f"Full scan {ctx.today}."), _calls(ctx)
         )
-        candidates = [c for c in merged if c.symbol not in held]
-        estimate = ScanEstimate(
-            q1_pages=0,
-            q2_pages=0,
-            q2_candidates=sum(1 for c in candidates if c.screen == Q2),
-            q1_candidates=sum(1 for c in candidates if c.screen == Q1),
-            open_positions=len(held),
-            deep_verify=cfg.screens.max_deep_verify,
-            surveillance=1 + cfg.corporate_actions.check,
-            heatmap=1,
-            holidays=0,
-            pledge_names=len(held),
+        return state
+    positions = _positions(ctx)
+    held = {p.symbol for p in positions}
+    near = ctx.market.near_high(eligible, ctx.today)
+    for symbol in sorted(held | set(near)):
+        _history(ctx, symbol)
+    report = UniverseReport(
+        eligible=len(eligible),
+        near_high=len(near),
+        evaluated=sum(1 for s in near if s in ctx.histories),
+        failed=sorted(ctx.failed - held),
+    )
+    state.coverage = report.coverage
+    state.notes.append(
+        f"Universe: {report.eligible} eligible, {report.near_high} near a high, "
+        f"{report.evaluated} read, {len(report.failed)} failed"
+    )
+    enough = report.coverage is None or report.coverage * PERCENT >= cfg.universe.min_coverage_pct
+    if not enough:
+        state.partial(
+            f"Coverage {report.coverage:.0%} below {cfg.universe.min_coverage_pct:.0f}%: "
+            f"no entry booked; failed {', '.join(report.failed)}"
         )
-        plan = plan_scan(
-            estimate, usable_quota(ctx.pool.combined_remaining(), cfg.quota), cfg.quota
-        )
-        ctx.pool.ensure_capacity(plan.total)
-        if plan.short:
-            state.partial(f"Quota short: plan {plan.total}, usable {plan.usable}")
-        if plan.shed:
-            state.notes.append(f"Shed: {', '.join(plan.shed)}")
-        if not plan.enabled("alert_screen"):
-            candidates = [c for c in candidates if c.screen != Q2]
-        state.notes.append(
-            f"Screens: Q1 {len(q1_rows)}, Q2 {len(q2_rows)}; dropped before bars {len(dropped)}"
-        )
+    _upsert(ctx, sorted(held))
+    ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
+    ctx.tracker.commit()
+    positions = _positions(ctx)
 
-        for p in positions:
-            _history(ctx, p.symbol)
-        _upsert(ctx, sorted(held))
-        ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
-        ctx.tracker.commit()
-        positions = _positions(ctx)
+    candidates = _labelled(ctx, near, held)
+    state.notes.append(
+        f"Labelled: {sum(c.screen == Q1 for c in candidates)} triggers, "
+        f"{sum(c.screen == Q2 for c in candidates)} alerts"
+    )
+    scores = _universe_scores(ctx)
+    surveillance = _surveillance(ctx, True)
+    for p in positions:
+        decision = _holding_decision(ctx, p, True, surveillance)
+        if decision is not None:
+            _write(ctx, decision, WEEKLY_SCAN)
+    entries = _evaluate_candidates(ctx, candidates, scores, surveillance, WEEKLY_SCAN, enough)
+    bars_for = sorted({*held, *entries})
+    _upsert(ctx, [s for s in bars_for if s not in held])
+    _upsert(ctx, _capture_alert_bars(ctx, set(bars_for)))
+    ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
+    ctx.tracker.commit()
 
-        for c in candidates:
-            _history(ctx, c.symbol)
-        results = {
-            Q1: _verification(ctx, candidates, cfg.screens.trigger_q1, Q1),
-            Q2: _verification(ctx, candidates, cfg.screens.alert_q2, Q2),
-        }
-        for name, result in results.items():
-            state.notes.append(
-                f"{name} drift {result.drift_pct:.1f}% over {result.verified} of {result.checked}"
-            )
-            if not result.trusted:
-                state.partial(f"{name} failed re-verification: watch-only")
-        trusted = {name: result.trusted for name, result in results.items()}
-        scores = _universe_scores(ctx)
-        surveillance = _surveillance(ctx, plan.enabled("surveillance"))
-        if plan.enabled("surveillance"):
-            _corporate_actions(ctx, sorted(held))
-
-        for p in positions:
-            decision = _holding_decision(ctx, p, True, surveillance)
-            if decision is not None:
-                _write(ctx, decision, WEEKLY_SCAN)
-        deep_limit = plan.deep_verify if plan.enabled("financials") else 0
-        entries = _evaluate_candidates(
-            ctx, candidates, scores, surveillance, trusted, deep_limit, WEEKLY_SCAN
-        )
-        bars_for = sorted({*held, *entries})
-        _upsert(ctx, [s for s in bars_for if s not in held])
-        _upsert(ctx, _capture_alert_bars(ctx, set(bars_for)))
-        _promote(ctx)
-        ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
-        ctx.tracker.commit()
-
-        written = write_trade_reviews(ctx.tracker, ctx.run_id, ctx.today, cfg.reviews)
-        write_weekly_review(
-            ctx.tracker,
-            ctx.run_id,
-            ctx.today,
-            cfg.ledger_mirror.paper_capital,
-            written,
-            f"Full scan {ctx.today}.",
-            cfg.output.price_decimals,
-        )
-        ctx.tracker.commit()
-    except AllTokensExhausted as exc:
-        ctx.tracker.rollback()
-        state.partial(f"All Tapetide tokens exhausted; reset {exc.reset_at}")
+    written = write_trade_reviews(ctx.tracker, ctx.run_id, ctx.today, cfg.reviews)
+    write_weekly_review(
+        ctx.tracker,
+        ctx.run_id,
+        ctx.today,
+        cfg.ledger_mirror.paper_capital,
+        written,
+        f"Full scan {ctx.today}.",
+        cfg.output.price_decimals,
+    )
+    ctx.tracker.commit()
     extra[NOT_FINAL] = _not_final(ctx, candidates, positions)
     ctx.tracker.close_run(
         ctx.run_id,
@@ -534,95 +547,53 @@ def run_full_scan(ctx: RunContext) -> RunState:
     return state
 
 
-def _midweek_quotes(ctx: RunContext, items: list[FridayItem]) -> None:
-    """Names the bar budget shed still get a price check, at one unit per batch."""
-    cfg = ctx.config.midweek
-    by_symbol = {i.symbol: i for i in items}
-    symbols = sorted(by_symbol)
-    for start in range(0, len(symbols), cfg.quote_batch_size):
-        batch = symbols[start : start + cfg.quote_batch_size]
-        try:
-            quotes = ctx.api.live_quotes(batch)
-        except (ApiError, ServiceUnavailable) as exc:
-            ctx.state.notes.append(f"Quotes unavailable: {exc}")
-            return
-        for q in quotes:
-            trigger = by_symbol[q.symbol].trigger
-            if q.ltp is None or not trigger:
-                continue
-            below = (trigger - q.ltp) / trigger * 100
-            if below <= cfg.near_trigger_pct:
-                ctx.state.notes.append(f"{q.symbol} {q.ltp} vs trigger {trigger} (quote only)")
-
-
 def run_midweek(ctx: RunContext) -> RunState:
     cfg, state = ctx.config, ctx.state
     _begin(ctx, MIDWEEK, ctx.today)
-    try:
-        ctx.api.client.refresh_usage()
-        rows = ctx.tracker.friday_rows(ctx.today, cfg.midweek.state_max_age_days)
-        items, stale = read_friday_state(
-            rows, ctx.today, ctx.excluded, cfg.midweek.state_max_age_days
-        )
-        if stale:
-            state.notes.append("No full-scan signals in range: open positions only")
-        positions = _positions(ctx)
-        held = {p.symbol for p in positions}
-        tracked = [i for i in items if i.symbol not in held]
-        usable = usable_quota(ctx.pool.combined_remaining(), cfg.quota)
-        plan = plan_midweek(len(tracked), len(held), 1, cfg.quota, usable)
-        ctx.pool.ensure_capacity(plan.total)
-        if plan.shed:
-            state.notes.append(f"Shed: {', '.join(plan.shed)}")
-        if plan.short:
-            state.partial(f"Quota short: plan {plan.total}, usable {plan.usable}")
+    _prepare(ctx)
+    rows = ctx.tracker.friday_rows(ctx.today, cfg.midweek.state_max_age_days)
+    items, stale = read_friday_state(rows, ctx.today, ctx.excluded, cfg.midweek.state_max_age_days)
+    if stale:
+        state.notes.append("No full-scan signals in range: open positions only")
+    positions = _positions(ctx)
+    held = {p.symbol for p in positions}
+    tracked = [i for i in items if i.symbol not in held]
 
-        for p in positions:
-            _history(ctx, p.symbol)
-        _upsert(ctx, sorted(held))
-        ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
-        ctx.tracker.commit()
-        positions = _positions(ctx)
+    for p in positions:
+        _history(ctx, p.symbol)
+    _upsert(ctx, sorted(held))
+    ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
+    ctx.tracker.commit()
+    positions = _positions(ctx)
 
-        for p in positions:
-            decision = _holding_decision(ctx, p, False, None)
-            if decision is not None:
-                _write(ctx, decision, MIDWEEK)
-        keep = plan.items["tracked_bars"]
-        for item in tracked[:keep]:
-            history = _history(ctx, item.symbol)
-            if history is None or not history.weekly:
-                continue
-            t = len(history.weekly) - 1
-            metrics = compute_metrics(history.weekly, t, cfg.indicators, cfg.data)
-            turnover = median_turnover_cr(history.daily, cfg.indicators.turnover_sessions)
-            decision = evaluate_midweek(
-                item,
-                history.weekly[t],
-                metrics,
-                history.daily,
-                ctx.today,
-                cfg,
-                liquidity_tier(turnover, cfg.indicators),
-            )
+    for p in positions:
+        decision = _holding_decision(ctx, p, False, None)
+        if decision is not None:
             _write(ctx, decision, MIDWEEK)
-        _midweek_quotes(ctx, tracked[keep:])
-        if plan.items["new_high"]:
-            highs = ctx.api.market_signals(
-                cfg.midweek.new_high_signal,
-                cfg.midweek.new_high_min_market_cap_cr,
-                cfg.midweek.new_high_limit,
-            )
-            known = {i.symbol for i in items} | held
-            names = new_high_names(highs, known)
-            if names:
-                state.notes.append(f"New highs, not on Friday's list: {', '.join(names)}")
-        _promote(ctx)
-        ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
-        ctx.tracker.commit()
-    except AllTokensExhausted as exc:
-        ctx.tracker.rollback()
-        state.partial(f"All Tapetide tokens exhausted; reset {exc.reset_at}")
+    for item in tracked:
+        history = _history(ctx, item.symbol)
+        if history is None or not history.weekly:
+            continue
+        t = len(history.weekly) - 1
+        metrics = compute_metrics(history.weekly, t, cfg.indicators, cfg.data)
+        turnover = median_turnover_cr(history.daily, cfg.indicators.turnover_sessions)
+        decision = evaluate_midweek(
+            item,
+            history.weekly[t],
+            metrics,
+            history.daily,
+            ctx.today,
+            cfg,
+            liquidity_tier(turnover, cfg.indicators),
+        )
+        _write(ctx, decision, MIDWEEK)
+    known = {i.symbol for i in items} | held
+    names = [n for n in ctx.market.new_highs(ctx.today) if n not in known]
+    if names:
+        shown = names[: cfg.midweek.new_high_limit]
+        state.notes.append(f"New highs, not on Friday's list: {', '.join(shown)}")
+    ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
+    ctx.tracker.commit()
     ctx.tracker.close_run(
         ctx.run_id, state.status, _summary(ctx, f"Check-in {ctx.today}."), _calls(ctx)
     )
@@ -639,50 +610,55 @@ def run_late_sweep(ctx: RunContext) -> RunState:
         return state
     ctx.today = last["data_as_of"]
     _begin(ctx, ADHOC, ctx.today, swept=[p["symbol"] for p in pending])
-    try:
-        ctx.api.client.refresh_usage()
-        positions = {p.symbol: p for p in _positions(ctx)}
-        trusted: dict[str, bool] = {}
-        scores = _universe_scores(ctx)
-        surveillance = _surveillance(ctx, True)
-        candidates = []
-        for item in pending:
-            symbol = item["symbol"]
-            if symbol in positions:
-                _history(ctx, symbol)
-                decision = _holding_decision(ctx, positions[symbol], True, surveillance)
-                if decision is not None:
-                    _write(ctx, decision, WEEKLY_SCAN)
-            elif "screen" in item:
-                candidates.append(Candidate(symbol, item["screen"], item["grade"], None))
-        _evaluate_candidates(ctx, candidates, scores, surveillance, trusted, 0, WEEKLY_SCAN)
-        ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
-        ctx.tracker.commit()
-    except AllTokensExhausted as exc:
-        ctx.tracker.rollback()
-        state.partial(f"All Tapetide tokens exhausted; reset {exc.reset_at}")
+    _prepare(ctx)
+    positions = {p.symbol: p for p in _positions(ctx)}
+    eligible = ctx.market.eligible(ctx.today) or []
+    scores = _universe_scores(ctx) if eligible else None
+    surveillance = _surveillance(ctx, True)
+    candidates = []
+    for item in pending:
+        symbol = item["symbol"]
+        if symbol in positions:
+            _history(ctx, symbol)
+            decision = _holding_decision(ctx, positions[symbol], True, surveillance)
+            if decision is not None:
+                _write(ctx, decision, WEEKLY_SCAN)
+        elif "screen" in item:
+            candidates.append(Candidate(symbol, item["screen"], item["grade"], None))
+    _evaluate_candidates(ctx, candidates, scores, surveillance, WEEKLY_SCAN)
+    ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
+    ctx.tracker.commit()
     ctx.tracker.close_run(
         ctx.run_id, state.status, _summary(ctx, f"Late sweep {ctx.today}."), _calls(ctx)
     )
     return state
 
 
-def run_promotion(ctx: RunContext) -> RunState:
-    """No API calls. Runs before Monday's open so promoted entries can fill on Monday."""
-    _begin(ctx, ADHOC, ctx.today, promotion=True)
-    _promote(ctx)
-    ctx.tracker.process_ledger(ctx.calendar.last_session_on_or_before(ctx.today))
-    ctx.tracker.commit()
-    ctx.tracker.close_run(
-        ctx.run_id, ctx.state.status, _summary(ctx, f"Promotion {ctx.today}."), _calls(ctx)
-    )
-    return ctx.state
-
-
 RUNNERS = {
     WEEKLY_SCAN: run_full_scan,
     MIDWEEK: run_midweek,
 }
+
+
+def audit_record(ctx: RunContext, mode: str, run_ref: str) -> AuditRecord:
+    state = ctx.state
+    return AuditRecord(
+        run_ref=run_ref,
+        mode=mode,
+        data_date=ctx.today.isoformat(),
+        status=state.status,
+        coverage=state.coverage,
+        report={
+            "live_writes": ctx.tracker.live,
+            "version": ctx.version,
+            "config_sha256": ctx.sha256,
+            "prompt_sha256": ctx.grader.prompt_sha256 if ctx.grader else None,
+            "verdicts": state.verdicts,
+            "counts": state.counts,
+            "notes": state.notes,
+            "errors": state.problems,
+        },
+    )
 
 
 def execute(ctx: RunContext, runner, rows_path: Path | None = None) -> RunState:
@@ -693,8 +669,7 @@ def execute(ctx: RunContext, runner, rows_path: Path | None = None) -> RunState:
         logger.exception("run failed")
         ctx.tracker.rollback()
         if ctx.run_id:
-            detail = ctx.pool.redact(str(exc)) if ctx.pool else str(exc)
-            ctx.tracker.close_run(ctx.run_id, FAILED, f"Failed: {detail}", _calls(ctx))
+            ctx.tracker.close_run(ctx.run_id, FAILED, f"Failed: {exc}", _calls(ctx))
         ctx.state.status = FAILED
         ctx.state.problems.append(str(exc.__class__.__name__))
         state = ctx.state
@@ -717,10 +692,12 @@ __all__ = [
     "WEEKLY_SCAN",
     "RunContext",
     "RunState",
+    "asof_date",
+    "audit_record",
     "decide_mode",
     "execute",
+    "resolve_run",
     "run_full_scan",
     "run_late_sweep",
     "run_midweek",
-    "run_promotion",
 ]

@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
-from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -23,55 +22,12 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class TokenSource(Model):
-    label: str = Field(min_length=1)
-    env: str
-
-    @field_validator("env")
-    @classmethod
-    def _env_is_a_name(cls, v: str) -> str:
-        # The message deliberately omits the value: it may be a pasted secret.
-        if not ENV_NAME.match(v):
-            raise ValueError("must be an environment-variable name, not a value")
-        return v
-
-
-class Tapetide(Model):
-    base_url: str
-    tokens: list[TokenSource] = Field(min_length=1)
-    recommended_tokens: PosInt
-
-    @model_validator(mode="after")
-    def _unique(self) -> Tapetide:
-        if len({t.label for t in self.tokens}) != len(self.tokens):
-            raise ValueError("token labels must be unique")
-        if len({t.env for t in self.tokens}) != len(self.tokens):
-            raise ValueError("token env names must be unique")
-        return self
-
-
 class Http(Model):
     retries: NonNegInt
     backoff_seconds: list[Annotated[float, Field(ge=0)]] = Field(min_length=1)
     timeout_seconds: Annotated[float, Field(gt=0)]
     burst_per_minute: PosInt
     max_rate_limit_waits: PosInt
-
-
-class Quota(Model):
-    reserve_calls: NonNegInt
-    reserve_for_claude: NonNegInt
-    price_calls_max: NonNegInt
-    midweek_budget_calls: PosInt
-    shed_order: list[str]
-
-    @field_validator("shed_order")
-    @classmethod
-    def _known_items(cls, v: list[str]) -> list[str]:
-        unknown = set(v) - SHEDDABLE
-        if unknown:
-            raise ValueError(f"not sheddable: {sorted(unknown)}")
-        return v
 
 
 class LedgerMirror(Model):
@@ -90,12 +46,13 @@ class LedgerMirror(Model):
 class Data(Model):
     lookback_calendar_days: Annotated[int, Field(ge=1, le=2000)]  # API max per call: 2000
     session_base: PosInt
-    corp_action_tolerance_pct: Pct
     max_null_bars: NonNegInt
-    allow_raw_missing_trigger: bool
-    calendar_cache_days: PosInt
+    calendar_window_days: PosInt
+    non_price_corp_codes: list[str]
+    corp_action_min_drop_pct: Pct
     partial_week_label: str
     special_sessions: list[dt.date]
+    short_sessions: list[dt.date]
 
 
 class BaseBands(Model):
@@ -127,7 +84,7 @@ class Indicators(Model):
     overext_peaks_to_measure: PosInt
     overext_min_peaks: PosInt
     overext_lookback_weeks: PosInt
-    peak_window_weeks: PosInt
+    overext_reset_dist_pct: Pct
     min_peak_dist_pct: Pct
     thin_turnover_cr: Annotated[float, Field(ge=0)]
     turnover_sessions: PosInt
@@ -147,27 +104,12 @@ class Indicators(Model):
 
 
 class Universe(Model):
+    min_market_cap_cr: Annotated[float, Field(ge=0)]
+    series: list[str]
+    min_coverage_pct: Pct  # below this share of names read, no entry is booked
     min_price: Annotated[float, Field(ge=0)]
     min_median_turnover_cr: Annotated[float, Field(ge=0)]
     exclude_symbols: list[str]
-
-
-class LocalRatio(Model):
-    kind: Literal["last_close", "sma_close", "below_high_pct", "avg_volume"]
-    sessions: PosInt
-
-
-class Predicate(Model):
-    ratio: str
-    op: Literal[">", "<", ">=", "<="]
-    value: float | None = None
-    ref: str | None = None
-
-    @model_validator(mode="after")
-    def _exactly_one_side(self) -> Predicate:
-        if (self.value is None) == (self.ref is None):
-            raise ValueError("a predicate needs exactly one of value or ref")
-        return self
 
 
 class PostFilters(Model):
@@ -179,17 +121,7 @@ class PostFilters(Model):
 
 
 class Screens(Model):
-    common: list[Predicate]
-    trigger_q1: list[Predicate] = Field(min_length=1)
-    alert_q2: list[Predicate] = Field(min_length=1)
-    sort: str
-    order: Literal["asc", "desc"]
-    page_limit: Annotated[int, Field(ge=1, le=50)]
-    max_rows: PosInt
-    screen_drift_max_pct: Pct
-    local_ratios: dict[str, LocalRatio]
     post_filters: PostFilters
-    max_deep_verify: PosInt
 
 
 class GradeA(Model):
@@ -212,6 +144,34 @@ class FundamentalGrade(Model):
     A: GradeA
     B: GradeB
     drop_if: GradeDrop
+
+
+class LenderGradeA(Model):
+    roe_min: float
+    profit_growth_min: float
+    sales_growth_min: float
+
+
+class LenderGradeB(Model):
+    roe_min: float
+    growth_min: float
+
+
+class LenderGrade(Model):
+    A: LenderGradeA
+    B: LenderGradeB
+
+
+class LenderRule(Model):
+    max_borrowings_to_equity: Annotated[float, Field(gt=0)]
+    max_gross_npa_pct: Pct
+    grade: LenderGrade
+
+
+class FundamentalGate(Model):
+    max_debt_to_equity: Annotated[float, Field(gt=0)]
+    max_promoter_pledge_pct: Pct
+    lender: LenderRule
 
 
 class SetupB(Model):
@@ -250,18 +210,19 @@ class Volume(Model):
 class RsWindows(Model):
     m3: PosInt
     m6: PosInt
+    m9: PosInt
     m12: PosInt
 
 
 class RsWeights(Model):
     m3: Annotated[float, Field(ge=0, le=1)]
     m6: Annotated[float, Field(ge=0, le=1)]
+    m9: Annotated[float, Field(ge=0, le=1)]
     m12: Annotated[float, Field(ge=0, le=1)]
 
 
 class Rs(Model):
-    universe_index: str
-    page_limit: Annotated[int, Field(ge=1, le=500)]
+    series: list[str] = Field(min_length=1)
     window_weeks: RsWindows
     weights: RsWeights
     min_rs: Pct
@@ -270,7 +231,7 @@ class Rs(Model):
     @model_validator(mode="after")
     def _weights_sum_to_one(self) -> Rs:
         w = self.weights
-        if not math.isclose(w.m3 + w.m6 + w.m12, 1.0, abs_tol=1e-9):
+        if not math.isclose(w.m3 + w.m6 + w.m9 + w.m12, 1.0, abs_tol=1e-9):
             raise ValueError("rs.weights must sum to 1.0")
         return self
 
@@ -353,39 +314,6 @@ class Surveillance(Model):
     page_limit: Annotated[int, Field(ge=1, le=1000)]
 
 
-class CorporateActions(Model):
-    check: bool
-    page_limit: Annotated[int, Field(ge=1, le=500)]
-    warn_types: list[str]
-    non_equity_series: list[str]
-
-
-class Fundamentals(Model):
-    fetch_financials: bool
-    quarters_to_fetch: PosInt
-    accel_quarters: PosInt
-    other_income_flag_pct: Pct
-    low_base_pct: Pct
-    fetch_pledge_for_screen_names: bool
-
-
-class Holdings(Model):
-    fetch_shareholding: bool
-    reclass_warn_pp: Pct
-
-
-class WhyGateMode(StrEnum):
-    REVIEW_REQUIRED = "review_required"
-    AUTO_REDUCED = "auto_reduced"
-    AUTO_FULL = "auto_full"
-
-
-class WhyGate(Model):
-    mode: WhyGateMode
-    grace_hours: NonNegInt
-    packet_max_chars: PosInt
-
-
 class Distribution(Model):
     heavy_day_volume_multiple: Multiple
     heavy_down_days_flag: PosInt
@@ -421,14 +349,9 @@ class LateSweep(Model):
     cron_utc: str
 
 
-class PromotionSweep(Model):
-    enabled: bool
-    cron_utc: str
-
-
 class Schedule(Model):
-    promotion_sweep: PromotionSweep
     timezone: str
+    market_close: str
     run_after_close: str
     cron_utc: str
     midweek_days: list[Literal["MON", "TUE", "WED", "THU", "FRI"]]
@@ -449,19 +372,73 @@ class Shadow(Model):
     compare_fields: list[str]
 
 
+class NseSource(Model):
+    base_url: str
+    user_agent: str
+    max_age_days: PosInt
+    file_pause_seconds: Annotated[float, Field(ge=0)]
+    max_days_per_run: PosInt
+
+
+class VigilSource(Model):
+    base_url: str
+    user_agent: str
+    requests_per_minute: PosInt
+
+
+class McapitalSource(Model):
+    url: str
+    key_envs: list[str]
+    user_agent: str
+    daily_call_budget: PosInt
+    history_call_cap: Annotated[int, Field(ge=0)]
+    compare_batch_size: Annotated[int, Field(ge=1, le=20)]
+    screen_batch_size: Annotated[int, Field(ge=1, le=100)]
+    screen_where_max_chars: PosInt
+    nbfc_industry_markers: list[str]
+    bank_industry_markers: list[str]
+
+
+class GeminiSource(Model):
+    base_url: str
+    user_agent: str
+    timeout_seconds: PosInt
+
+
+class Grading(Model):
+    prompt_file: str
+    key_envs: list[str]
+    models: list[str]
+    temperature: Annotated[float, Field(ge=0, le=2)]
+    max_reason_words: PosInt
+    evidence_lookback_days: PosInt
+    max_evidence_items: PosInt
+    max_evidence_chars: PosInt
+    busy_retries: NonNegInt
+    busy_wait_seconds: Annotated[float, Field(ge=0)]
+
+
+class Sources(Model):
+    gemini: GeminiSource
+    mcapital: McapitalSource
+    nse: NseSource
+    vigil: VigilSource
+
+
 class Config(Model):
     version: PosInt
     config_date: dt.date
     strategy: Literal["breakout"]
-    tapetide: Tapetide
+    sources: Sources
+    grading: Grading
     http: Http
-    quota: Quota
     ledger_mirror: LedgerMirror
     data: Data
     indicators: Indicators
     universe: Universe
     screens: Screens
     fundamental_grade: FundamentalGrade
+    fundamental_gate: FundamentalGate
     setup: Setup
     volume: Volume
     rs: Rs
@@ -471,10 +448,6 @@ class Config(Model):
     exit: Exit
     kill_switch: KillSwitch
     surveillance: Surveillance
-    corporate_actions: CorporateActions
-    fundamentals: Fundamentals
-    holdings: Holdings
-    why_gate: WhyGate
     midweek: Midweek
     reviews: Reviews
     schedule: Schedule

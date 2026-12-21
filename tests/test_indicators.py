@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from breakout_runner.client.endpoints import HeatmapRow
 from breakout_runner.data.bars import DailyBar, WeeklyBar
 from breakout_runner.indicators import rs as rs_mod
 from breakout_runner.indicators.weekly import (
@@ -182,8 +181,6 @@ def daily(n, close=100.0, tr=4.0):
             close + tr / 2,
             close - tr / 2,
             close,
-            close,
-            10000.0,
             10000,
         )
         for i in range(n)
@@ -212,9 +209,7 @@ def test_circuit_suspect_on_repeated_locks(cfg):
     first = D("2026-01-01")
     for i in range(10):
         close *= 1.05
-        locked.append(
-            DailyBar(first + dt.timedelta(days=i), close, close, close, close, close, 100.0, 100)
-        )
+        locked.append(DailyBar(first + dt.timedelta(days=i), close, close, close, close, 100))
     assert circuit_suspect(locked, cfg.indicators) is True
     assert circuit_suspect(daily(30), cfg.indicators) is False
 
@@ -250,12 +245,9 @@ def test_property_holiday_only_acts_through_normalisation(bars, cfg):
 
 
 def test_rs_percentile_and_label(cfg):
-    rows = [HeatmapRow(f"S{i}", float(i), float(i), float(i), "2026-11-05") for i in range(100)]
-    rows.append(HeatmapRow("NULL", None, 1.0, 1.0, "2026-11-05"))
-    scores = rs_mod.universe_scores(rows, cfg.rs)
-    assert len(scores) == 100
+    scores = [float(i) for i in range(100)]
     result = rs_mod.percentile(89.5, scores)
-    assert result.rs == 90 and result.status == "available" and result.method == "approx_3_windows"
+    assert result.rs == 90 and result.status == "available" and result.method == rs_mod.METHOD
 
 
 def test_rs_unavailable_when_inputs_missing():

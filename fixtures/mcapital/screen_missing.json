@@ -1,0 +1,48 @@
+{
+ "mode": "companies",
+ "applied": {
+  "where": "(nse = \"ZZZZNOTREAL\")",
+  "sort": {
+   "by": "marketCapCr",
+   "order": "desc"
+  },
+  "limit": 1,
+  "fieldsUsed": [
+   "marketCapCr",
+   "nse"
+  ],
+  "universe": 5727
+ },
+ "matched": 0,
+ "shown": 0,
+ "columns": {
+  "nse": "nse",
+  "model": "model",
+  "industry": "industry",
+  "debtToEquity": "Debt / equity (x)",
+  "roce": "ROCE (%)",
+  "roe": "ROE (%)",
+  "promoterPct": "Promoter holding (%)",
+  "negativeNetWorth": "Negative net worth (boolean)",
+  "redFlagCount": "Red flags (count) (count)",
+  "latestQuarter": "latestQuarter",
+  "marketCapCr": "Market cap (₹ Cr)"
+ },
+ "notes": [
+  "Fundamentals are as of each company's `latestQuarter`; results declared since may not be included yet.",
+  "A screen, not a recommendation. Check a company with get_company before drawing conclusions."
+ ],
+ "meta": {
+  "as_of": "2026-12-18T12:23:28.275Z",
+  "sources": [
+   "NSE/BSE prices",
+   "Company financial statements",
+   "Valuation history",
+   "NSE and BSE filings, read by AI",
+   "Credit rating agencies via BSE filings"
+  ],
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "disclaimer": "Data and analysis from Minerva Capital Research Solutions (SEBI-registered research analyst). Not investment advice."
+ }
+}

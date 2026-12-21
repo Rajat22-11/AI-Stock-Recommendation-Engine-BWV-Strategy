@@ -26,7 +26,6 @@ from check_literals import find_literals  # noqa: E402
 
 def test_shipped_config_is_valid(cfg):
     assert cfg.strategy == "breakout"
-    assert len(cfg.tapetide.tokens) >= 3
 
 
 def test_unknown_key_reports_path(raw):
@@ -90,7 +89,7 @@ def test_hash_changes_with_a_value(raw):
 
 def test_version_format(cfg, raw):
     sha = config_hash(raw)
-    assert skill_version(cfg.config_date, sha) == f"runner-2026-11-06-{sha[:8]}"
+    assert skill_version(cfg.config_date, sha) == f"runner-{cfg.config_date}-{sha[:8]}"
 
 
 class StubStore:
@@ -138,26 +137,12 @@ def test_sync_writes_only_the_diff(cfg):
     assert store.written == {"stop_cap_pct": 8.0}
 
 
-def test_token_value_in_env_field_fails_without_echo(raw):
-    raw["tapetide"]["tokens"][0]["env"] = "sk-not-a-name-12345"
-    with pytest.raises(ConfigError) as exc:
-        parse_config(raw)
-    assert "tapetide.tokens.0.env" in str(exc.value)
-    assert "sk-not-a-name" not in str(exc.value)
-
-
-def test_tapetide_token_anywhere_fails_without_echo(raw):
+def test_secret_shaped_value_anywhere_fails_without_echo(raw):
     raw["data"]["partial_week_label"] = "tpt_rt_secretvalue"
     with pytest.raises(ConfigError) as exc:
         parse_config(raw)
     assert "data.partial_week_label" in str(exc.value)
     assert "secretvalue" not in str(exc.value)
-
-
-def test_duplicate_token_env_rejected(raw):
-    raw["tapetide"]["tokens"][1]["env"] = raw["tapetide"]["tokens"][0]["env"]
-    with pytest.raises(ConfigError, match="env"):
-        parse_config(raw)
 
 
 def test_literal_lint_finds_and_allows():

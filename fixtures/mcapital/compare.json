@@ -1,0 +1,645 @@
+{
+ "units": {
+  "money": "₹ Cr",
+  "eps": "₹",
+  "ratios": "%"
+ },
+ "count": 4,
+ "companies": [
+  {
+   "company": {
+    "name": "Diamond Power Infrastructure",
+    "companyId": "S0004590",
+    "nse": "DIACABS",
+    "bse": "522163",
+    "isin": "INE989C01038",
+    "sector": "Electrical Equipment",
+    "industry": "Other Electrical Equipment",
+    "segment": "Mainboard",
+    "page": "https://mcapital.in/company/diamond-power-infrastructure?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   "model": "standard",
+   "valuation": {
+    "price": 416.05,
+    "priceAsOf": "2026-12-18T09:59:56.000Z",
+    "pe": 89.5,
+    "peDate": "2026-12-16",
+    "marketCapCr": 24980.68
+   },
+   "latestQuarter": {
+    "period": "Sep 2026",
+    "periodEnd": "2026-09-30",
+    "revenue": 1044,
+    "netProfit": 105,
+    "eps": 1.76,
+    "operatingProfit": 104,
+    "operatingMargin": 10,
+    "revenueYoy": 134.6,
+    "profitYoy": 400,
+    "profitTtm": 262,
+    "loss": false
+   },
+   "quarterly": [
+    {
+     "period": "Dec 2025",
+     "periodEnd": "2025-12-31",
+     "revenue": 481,
+     "netProfit": 46,
+     "eps": 0.87,
+     "operatingProfit": 60,
+     "operatingMargin": 12
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 715,
+     "netProfit": 54,
+     "eps": 1.02,
+     "operatingProfit": 65,
+     "operatingMargin": 9
+    },
+    {
+     "period": "Jun 2026",
+     "periodEnd": "2026-06-30",
+     "revenue": 707,
+     "netProfit": 57,
+     "eps": 1.08,
+     "operatingProfit": 68,
+     "operatingMargin": 10
+    },
+    {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "revenue": 1044,
+     "netProfit": 105,
+     "eps": 1.76,
+     "operatingProfit": 104,
+     "operatingMargin": 10
+    }
+   ],
+   "annual": [
+    {
+     "period": "Mar 2024",
+     "periodEnd": "2024-03-31",
+     "revenue": 343,
+     "netProfit": 17,
+     "eps": 0.32,
+     "dividendPayoutPct": 0,
+     "netWorthCr": -973,
+     "borrowingsCr": 456,
+     "cfoCr": 16,
+     "operatingProfit": 43,
+     "operatingMargin": 12,
+     "fcfCr": -1
+    },
+    {
+     "period": "Mar 2025",
+     "periodEnd": "2025-03-31",
+     "revenue": 1115,
+     "netProfit": 35,
+     "eps": 0.66,
+     "dividendPayoutPct": 0,
+     "netWorthCr": -878,
+     "borrowingsCr": 2362,
+     "cfoCr": 81,
+     "operatingProfit": 67,
+     "operatingMargin": 6,
+     "roce": 10,
+     "fcfCr": 36
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 1944,
+     "netProfit": 148,
+     "eps": 2.8,
+     "dividendPayoutPct": 0,
+     "netWorthCr": -614,
+     "borrowingsCr": 2460,
+     "cfoCr": 104,
+     "operatingProfit": 196,
+     "operatingMargin": 10,
+     "roce": 10,
+     "fcfCr": 52
+    }
+   ],
+   "growth": {
+    "salesCagr3y": 401,
+    "profitCagr3y": 76,
+    "profitCagr5y": 52
+   },
+   "shareholding": {
+    "period": "Sep 2026",
+    "promoterPct": 74.04,
+    "promoterChange1y": -9.98,
+    "fiiPct": 4.14,
+    "diiPct": 11.21,
+    "publicPct": 10.62
+   },
+   "provenance": {
+    "source": "Company financial statements (as reported, compiled)",
+    "basis": "consolidated",
+    "fetchedAt": "2026-11-07T01:31:18.077726+00:00",
+    "latestQuarter": {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "ageDays": 79
+    },
+    "latestFiscalYear": {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31"
+    },
+    "reporting": "quarterly",
+    "newerResultsFiling": {
+     "filedAt": "2026-11-07 20:21:16",
+     "headline": "Record Rs 1032 cr quarter and Rs 3735 cr order book underpin FY27 guidance of Rs 4300-4500 cr with balance sheet now net cash.",
+     "document": "https://nsearchives.nseindia.com/corporate/DIACABS_07112026202100_EarnigCallTranscriptNov2026.pdf"
+    }
+   }
+  },
+  {
+   "company": {
+    "name": "KEI Industries",
+    "companyId": "S0003333",
+    "nse": "KEI",
+    "bse": "517569",
+    "isin": "INE878B01027",
+    "sector": "Industrial Products",
+    "industry": "Cables - Electricals",
+    "segment": "Mainboard",
+    "page": "https://mcapital.in/company/kei-industries?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   "model": "standard",
+   "valuation": {
+    "price": 3671,
+    "priceAsOf": "2026-12-18T09:59:56.000Z",
+    "pe": 33.7,
+    "peDate": "2026-12-16",
+    "marketCapCr": 35859.78
+   },
+   "latestQuarter": {
+    "period": "Sep 2026",
+    "periodEnd": "2026-09-30",
+    "revenue": 3776,
+    "netProfit": 262,
+    "eps": 27.45,
+    "operatingProfit": 377,
+    "operatingMargin": 10,
+    "revenueYoy": 38.5,
+    "profitYoy": 28.4,
+    "profitTtm": 1055,
+    "loss": false
+   },
+   "quarterly": [
+    {
+     "period": "Dec 2025",
+     "periodEnd": "2025-12-31",
+     "revenue": 2955,
+     "netProfit": 235,
+     "eps": 24.57,
+     "operatingProfit": 320,
+     "operatingMargin": 11
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 3476,
+     "netProfit": 284,
+     "eps": 29.74,
+     "operatingProfit": 382,
+     "operatingMargin": 11
+    },
+    {
+     "period": "Jun 2026",
+     "periodEnd": "2026-06-30",
+     "revenue": 3185,
+     "netProfit": 274,
+     "eps": 28.68,
+     "operatingProfit": 396,
+     "operatingMargin": 12
+    },
+    {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "revenue": 3776,
+     "netProfit": 262,
+     "eps": 27.45,
+     "operatingProfit": 377,
+     "operatingMargin": 10
+    }
+   ],
+   "annual": [
+    {
+     "period": "Mar 2024",
+     "periodEnd": "2024-03-31",
+     "revenue": 8104,
+     "netProfit": 581,
+     "eps": 64.35,
+     "dividendPayoutPct": 5,
+     "netWorthCr": 3148,
+     "borrowingsCr": 166,
+     "cfoCr": 610,
+     "operatingProfit": 838,
+     "operatingMargin": 10,
+     "roce": 27,
+     "debtToEquity": 0.05,
+     "fcfCr": 210
+    },
+    {
+     "period": "Mar 2025",
+     "periodEnd": "2025-03-31",
+     "revenue": 9736,
+     "netProfit": 696,
+     "eps": 72.88,
+     "dividendPayoutPct": 5,
+     "netWorthCr": 5786,
+     "borrowingsCr": 217,
+     "cfoCr": -32,
+     "operatingProfit": 991,
+     "operatingMargin": 10,
+     "roce": 21,
+     "debtToEquity": 0.04,
+     "fcfCr": -726
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 11748,
+     "netProfit": 918,
+     "eps": 96.07,
+     "dividendPayoutPct": 5,
+     "netWorthCr": 6665,
+     "borrowingsCr": 253,
+     "cfoCr": 840,
+     "operatingProfit": 1229,
+     "operatingMargin": 10,
+     "roce": 20,
+     "debtToEquity": 0.04,
+     "fcfCr": -412
+    }
+   ],
+   "growth": {
+    "salesCagr3y": 19,
+    "salesCagr5y": 23,
+    "profitCagr3y": 24,
+    "profitCagr5y": 27,
+    "roe3y": 16,
+    "roeLatest": 15
+   },
+   "shareholding": {
+    "period": "Sep 2026",
+    "promoterPct": 35,
+    "promoterChange1y": 0,
+    "fiiPct": 26.14,
+    "diiPct": 26.26,
+    "publicPct": 12.59
+   },
+   "provenance": {
+    "source": "Company financial statements (as reported, compiled)",
+    "basis": "consolidated",
+    "fetchedAt": "2026-10-25T02:16:39.151970+00:00",
+    "latestQuarter": {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "ageDays": 79
+    },
+    "latestFiscalYear": {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31"
+    },
+    "reporting": "quarterly"
+   }
+  },
+  {
+   "company": {
+    "name": "Reliance Industries",
+    "companyId": "S0003018",
+    "nse": "RELIANCE",
+    "bse": "500325",
+    "isin": "INE002A01018",
+    "sector": "Petroleum Products",
+    "industry": "Refineries & Marketing",
+    "segment": "Mainboard",
+    "page": "https://mcapital.in/company/reliance-industries?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   "model": "standard",
+   "valuation": {
+    "price": 1256,
+    "priceAsOf": "2026-12-18T09:59:59.000Z",
+    "pe": 20.4,
+    "peDate": "2026-12-16",
+    "marketCapCr": 1735142.12
+   },
+   "latestQuarter": {
+    "period": "Sep 2026",
+    "periodEnd": "2026-09-30",
+    "revenue": 330601,
+    "netProfit": 29550,
+    "eps": 18.88,
+    "operatingProfit": 56616,
+    "operatingMargin": 17,
+    "revenueYoy": 29.8,
+    "profitYoy": 33.8,
+    "profitTtm": 95625,
+    "loss": false
+   },
+   "quarterly": [
+    {
+     "period": "Dec 2025",
+     "periodEnd": "2025-12-31",
+     "revenue": 264905,
+     "netProfit": 22290,
+     "eps": 13.78,
+     "operatingProfit": 46018,
+     "operatingMargin": 17
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 294059,
+     "netProfit": 20589,
+     "eps": 12.54,
+     "operatingProfit": 44141,
+     "operatingMargin": 15
+    },
+    {
+     "period": "Jun 2026",
+     "periodEnd": "2026-06-30",
+     "revenue": 309468,
+     "netProfit": 23196,
+     "eps": 15.48,
+     "operatingProfit": 47517,
+     "operatingMargin": 15
+    },
+    {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "revenue": 330601,
+     "netProfit": 29550,
+     "eps": 18.88,
+     "operatingProfit": 56616,
+     "operatingMargin": 17
+    }
+   ],
+   "annual": [
+    {
+     "period": "Mar 2024",
+     "periodEnd": "2024-03-31",
+     "revenue": 899041,
+     "netProfit": 79020,
+     "eps": 51.45,
+     "dividendPayoutPct": 10,
+     "netWorthCr": 793481,
+     "borrowingsCr": 350719,
+     "cfoCr": 158788,
+     "operatingProfit": 162498,
+     "operatingMargin": 18,
+     "roce": 10,
+     "debtToEquity": 0.44,
+     "fcfCr": 21212
+    },
+    {
+     "period": "Mar 2025",
+     "periodEnd": "2025-03-31",
+     "revenue": 962820,
+     "netProfit": 81309,
+     "eps": 51.47,
+     "dividendPayoutPct": 11,
+     "netWorthCr": 843200,
+     "borrowingsCr": 374313,
+     "cfoCr": 178703,
+     "operatingProfit": 165598,
+     "operatingMargin": 17,
+     "roce": 10,
+     "debtToEquity": 0.44,
+     "fcfCr": 41079
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 1055780,
+     "netProfit": 95754,
+     "eps": 59.69,
+     "dividendPayoutPct": 10,
+     "netWorthCr": 904030,
+     "borrowingsCr": 402962,
+     "cfoCr": 192113,
+     "operatingProfit": 179065,
+     "operatingMargin": 17,
+     "roce": 10,
+     "debtToEquity": 0.45,
+     "fcfCr": 70023
+    }
+   ],
+   "growth": {
+    "salesCagr3y": 6,
+    "salesCagr5y": 18,
+    "profitCagr3y": 5,
+    "profitCagr5y": 12,
+    "roe3y": 9,
+    "roeLatest": 9
+   },
+   "shareholding": {
+    "period": "Sep 2026",
+    "promoterPct": 50.44,
+    "promoterChange1y": 0.43,
+    "fiiPct": 16.67,
+    "diiPct": 21.62,
+    "publicPct": 11.08
+   },
+   "provenance": {
+    "source": "Company financial statements (as reported, compiled)",
+    "basis": "consolidated",
+    "fetchedAt": "2026-11-03T01:32:18.075454+00:00",
+    "latestQuarter": {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "ageDays": 79
+    },
+    "latestFiscalYear": {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31"
+    },
+    "reporting": "quarterly"
+   }
+  },
+  {
+   "company": {
+    "name": "Bajaj Finance",
+    "companyId": "S0003015",
+    "nse": "BAJFINANCE",
+    "bse": "500034",
+    "isin": "INE296A01032",
+    "sector": "Finance",
+    "industry": "Non Banking Financial Company (NBFC)",
+    "segment": "Mainboard",
+    "page": "https://mcapital.in/company/bajaj-finance?utm_source=ai_assistant&utm_medium=mcp"
+   },
+   "model": "lender",
+   "valuation": {
+    "price": 1086.7,
+    "priceAsOf": "2026-12-18T09:59:59.000Z",
+    "pe": 31.3,
+    "peDate": "2026-12-16",
+    "marketCapCr": 682364.89
+   },
+   "latestQuarter": {
+    "period": "Sep 2026",
+    "periodEnd": "2026-09-30",
+    "revenue": 24546,
+    "netProfit": 6367,
+    "eps": 10.06,
+    "financingProfit": 8825,
+    "financingMargin": 36,
+    "grossNpaPct": 1.06,
+    "netNpaPct": 0.42,
+    "revenueYoy": 22.8,
+    "profitYoy": 28.7,
+    "profitTtm": 22067,
+    "loss": false
+   },
+   "quarterly": [
+    {
+     "period": "Dec 2025",
+     "periodEnd": "2025-12-31",
+     "revenue": 21013,
+     "netProfit": 4066,
+     "eps": 6.39,
+     "financingProfit": 5937,
+     "financingMargin": 28,
+     "grossNpaPct": 1.21,
+     "netNpaPct": 0.47
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 21606,
+     "netProfit": 5553,
+     "eps": 8.78,
+     "financingProfit": 7654,
+     "financingMargin": 35,
+     "grossNpaPct": 1.01,
+     "netNpaPct": 0.41
+    },
+    {
+     "period": "Jun 2026",
+     "periodEnd": "2026-06-30",
+     "revenue": 23165,
+     "netProfit": 6081,
+     "eps": 9.61,
+     "financingProfit": 8430,
+     "financingMargin": 36,
+     "grossNpaPct": 0.96,
+     "netNpaPct": 0.39
+    },
+    {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "revenue": 24546,
+     "netProfit": 6367,
+     "eps": 10.06,
+     "financingProfit": 8825,
+     "financingMargin": 36,
+     "grossNpaPct": 1.06,
+     "netNpaPct": 0.42
+    }
+   ],
+   "annual": [
+    {
+     "period": "Mar 2024",
+     "periodEnd": "2024-03-31",
+     "revenue": 54972,
+     "netProfit": 14451,
+     "eps": 23.35,
+     "dividendPayoutPct": 15,
+     "netWorthCr": 76696,
+     "borrowingsCr": 293346,
+     "cfoCr": -72760,
+     "roe": 22,
+     "financingProfit": 19987,
+     "financingMargin": 36
+    },
+    {
+     "period": "Mar 2025",
+     "periodEnd": "2025-03-31",
+     "revenue": 68832,
+     "netProfit": 16779,
+     "eps": 26.77,
+     "dividendPayoutPct": 21,
+     "netWorthCr": 96693,
+     "borrowingsCr": 361249,
+     "cfoCr": -67792,
+     "roe": 19,
+     "financingProfit": 22963,
+     "financingMargin": 33
+    },
+    {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31",
+     "revenue": 81985,
+     "netProfit": 19332,
+     "eps": 30.56,
+     "dividendPayoutPct": 20,
+     "netWorthCr": 113999,
+     "borrowingsCr": 435112,
+     "cfoCr": -65790,
+     "roe": 18,
+     "financingProfit": 27088,
+     "financingMargin": 33
+    }
+   ],
+   "growth": {
+    "salesCagr3y": 26,
+    "salesCagr5y": 25,
+    "profitCagr3y": 19,
+    "profitCagr5y": 34,
+    "roe3y": 20,
+    "roeLatest": 18
+   },
+   "shareholding": {
+    "period": "Sep 2026",
+    "promoterPct": 54.67,
+    "promoterChange1y": 0,
+    "fiiPct": 19.78,
+    "diiPct": 16.96,
+    "publicPct": 8.46
+   },
+   "provenance": {
+    "source": "Company financial statements (as reported, compiled)",
+    "basis": "consolidated",
+    "fetchedAt": "2026-10-23T01:30:23.631978+00:00",
+    "latestQuarter": {
+     "period": "Sep 2026",
+     "periodEnd": "2026-09-30",
+     "ageDays": 79
+    },
+    "latestFiscalYear": {
+     "period": "Mar 2026",
+     "periodEnd": "2026-03-31"
+    },
+    "reporting": "quarterly",
+    "newerResultsFiling": {
+     "filedAt": "2026-11-07 16:41:29",
+     "headline": "Bajaj Finance posted 28% H1 profit growth on 26% AUM growth with better asset quality and lined up Rs 17,500 cr growth capital.",
+     "document": "https://nsearchives.nseindia.com/corporate/BAJFINANCE_07112026162848_Half_yearly_communication_Signed.pdf"
+    }
+   }
+  }
+ ],
+ "notes": [
+  "Diamond Power Infrastructure: a results filing on 2026-11-07 is newer than these financials (latest quarter Sep 2026). Its numbers are not in the tables yet; read the filing with get_company (include filings), or the `newerResultsFiling.document` link.",
+  "Bajaj Finance: a results filing on 2026-11-07 is newer than these financials (latest quarter Sep 2026). Its numbers are not in the tables yet; read the filing with get_company (include filings), or the `newerResultsFiling.document` link.",
+  "This set mixes lenders and other companies: compare lenders on financing margin, ROE and NPA, others on operating margin, ROCE and debt/equity."
+ ],
+ "meta": {
+  "as_of": "2026-12-18T12:23:27.983Z",
+  "sources": [
+   "Company financial statements",
+   "NSE/BSE prices",
+   "Valuation history"
+  ],
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "disclaimer": "Data and analysis from Minerva Capital Research Solutions (SEBI-registered research analyst). Not investment advice."
+ }
+}

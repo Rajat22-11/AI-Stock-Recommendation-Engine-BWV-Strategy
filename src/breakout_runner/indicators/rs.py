@@ -1,14 +1,13 @@
-"""R-rules: an approximate RS percentile. There is no bulk 9-month return, hence 3 windows."""
+"""R-rules: an RS percentile of the weighted 3/6/9/12-month return, as Market Strength rates it."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..client.endpoints import HeatmapRow
 from ..config.models import Rs
 from ..data.bars import WeeklyBar
 
-METHOD = "approx_3_windows"
+METHOD = "weighted_4_windows"
 AVAILABLE = "available"
 UNAVAILABLE = "unavailable"
 
@@ -21,11 +20,13 @@ class RsResult:
     universe_size: int = 0
 
 
-def weighted_score(m3: float | None, m6: float | None, m12: float | None, cfg: Rs) -> float | None:
-    if None in (m3, m6, m12):
+def weighted_score(
+    m3: float | None, m6: float | None, m9: float | None, m12: float | None, cfg: Rs
+) -> float | None:
+    if None in (m3, m6, m9, m12):
         return None
     w = cfg.weights
-    return w.m3 * m3 + w.m6 * m6 + w.m12 * m12
+    return w.m3 * m3 + w.m6 * m6 + w.m9 * m9 + w.m12 * m12
 
 
 def own_score(bars: list[WeeklyBar], t: int, cfg: Rs) -> float | None:
@@ -37,12 +38,8 @@ def own_score(bars: list[WeeklyBar], t: int, cfg: Rs) -> float | None:
         return (bars[t].close / bars[t - weeks].close - 1) * 100
 
     windows = cfg.window_weeks
-    return weighted_score(ret(windows.m3), ret(windows.m6), ret(windows.m12), cfg)
-
-
-def universe_scores(rows: list[HeatmapRow], cfg: Rs) -> list[float]:
-    scores = (weighted_score(r.change_pct_3m, r.change_pct_6m, r.change_pct_1y, cfg) for r in rows)
-    return [s for s in scores if s is not None]  # null windows leave the universe count
+    returns = (ret(windows.m3), ret(windows.m6), ret(windows.m9), ret(windows.m12))
+    return weighted_score(*returns, cfg)
 
 
 def percentile(candidate: float | None, scores: list[float] | None) -> RsResult:

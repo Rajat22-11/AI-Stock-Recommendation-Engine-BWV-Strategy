@@ -4,7 +4,6 @@ Set BREAKOUT_TEST_DB_URL to a disposable database: every test drops and rebuilds
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 from pathlib import Path
 
@@ -13,7 +12,7 @@ import pytest
 
 from breakout_runner.data.bars import DailyBar
 from breakout_runner.data.calendar import TradingCalendar
-from breakout_runner.orchestrator import FAILED, RunContext, execute, run_promotion
+from breakout_runner.orchestrator import FAILED, RunContext, execute
 from breakout_runner.rules.types import Decision, Verdict
 from breakout_runner.writer.reviews import outcome_tag, write_trade_reviews, write_weekly_review
 from breakout_runner.writer.rows import AUTHOR, InvalidRow, content_hash, signal_row
@@ -24,7 +23,6 @@ from breakout_runner.writer.tracker import (
     RunInProgress,
     Tracker,
 )
-from breakout_runner.writer.why import Review, apply_review, promote_due, review_packet
 
 URL = os.environ.get("BREAKOUT_TEST_DB_URL")
 SCHEMA = Path(__file__).parent / "db" / "tracker_schema.sql"
@@ -93,9 +91,7 @@ def put(tracker, run_id, decision, source="weekly_scan"):
 
 
 def bar(day, o=100.0, h=102.0, lo=99.0, c=101.0, v=1000):
-    return DailyBar(
-        date=D(day), open=o, high=h, low=lo, close=c, raw_close=c, volume=float(v), raw_volume=v
-    )
+    return DailyBar(date=D(day), open=o, high=h, low=lo, close=c, volume=v)
 
 
 def rows(conn, sql, *params):
@@ -194,8 +190,7 @@ def test_guard_leaves_another_writers_stuck_row_alone(tracker, conn):
 def test_crash_closes_the_run_as_failed_and_discards_open_work(tracker, conn):
     ctx = RunContext(
         config=None,
-        api=None,
-        pool=None,
+        market=None,
         tracker=tracker,
         calendar=CAL,
         today=FRIDAY,
@@ -244,113 +239,11 @@ def test_provisional_entry_never_becomes_a_position(tracker, conn):
 
 
 @pg
-def test_wednesday_review_does_not_fill_on_monday(tracker, conn, cfg):
-    run_id, first = _ledger_ready(tracker, conn)
-    bars = [
-        bar("2026-11-09", o=100, h=104, lo=99, c=103),
-        bar("2026-11-10", o=103, h=104, lo=102, c=103),
-        bar("2026-11-11", o=103, h=104, lo=102, c=103),
-        bar("2026-11-12", o=103, h=104, lo=102, c=103),
-    ]
-    tracker.upsert_bars("AAA", bars, 0.05)
-    review = Review(why_grade="B", why_text="clean results")
-    result = apply_review(tracker, first.signal_id, review, run_id, D("2026-11-11"), CAL, cfg)
-    tracker.process_ledger(D("2026-11-12"))
-    tracker.commit()
-    position = rows(conn, "select status, fill_date, signal_id from positions")
-    assert position == [
-        {"status": "open", "fill_date": D("2026-11-12"), "signal_id": result.signal_id}
-    ]
-
-
-@pg
-def test_grade_c_halves_size_and_keeps_the_original(tracker, conn, cfg):
-    run_id, first = _ledger_ready(tracker, conn)
-    review = Review(why_grade="C", why_text="weak", catalyst="order win")
-    result = apply_review(tracker, first.signal_id, review, run_id, D("2026-11-06"), CAL, cfg)
-    tracker.commit()
-    new = rows(conn, "select * from signals where id = %s", result.signal_id)[0]
-    assert new["verdict"] == "ENTRY_REDUCED" and new["provisional"] is False
-    assert float(new["size_pct"]) == 5.0 and new["why_grade"] == "C"
-    old = rows(conn, "select provisional, verdict from signals where id = %s", first.signal_id)
-    assert old == [{"provisional": True, "verdict": "ENTRY"}]
-    rationale = rows(conn, "select catalyst from signal_rationale where signal_id = %s", new["id"])
-    assert rationale == [{"catalyst": "order win"}]
-
-
-@pg
-def test_rerun_after_promotion_does_not_undo_it(tracker, conn, cfg):
-    run_id, first = _ledger_ready(tracker, conn)
-    review = Review(why_grade="A", why_text="good")
-    apply_review(tracker, first.signal_id, review, run_id, D("2026-11-06"), CAL, cfg)
-    tracker.commit()
-    assert put(tracker, run_id, entry()).action == UNCHANGED
-
-
-def _age(conn, hours):
-    conn.execute("set local tracker.allow_signal_edit = 'on'")
-    conn.execute("update signals set created_at = now() - make_interval(hours => %s)", [hours])
-    conn.commit()
-
-
-@pg
-def test_auto_reduced_promotes_after_grace_for_monday(tracker, conn, cfg):
-    run_id, _ = _ledger_ready(tracker, conn)
-    _age(conn, 49)
-    sunday = D("2026-11-08")
-    now = dt.datetime.now(dt.UTC)
-    promoted, pending = promote_due(tracker, run_id, now, sunday, CAL, cfg)
-    tracker.commit()
-    assert promoted == ["AAA"] and pending == []
-    new = rows(conn, "select * from signals where supersedes is not null")[0]
-    assert new["verdict"] == "ENTRY_REDUCED" and new["window_start"] == D("2026-11-09")
-    assert float(new["size_pct"]) == 5.0 and new["why_grade"] is None
-
-
-@pg
-def test_auto_reduced_waits_inside_grace(tracker, conn, cfg):
-    run_id, _ = _ledger_ready(tracker, conn)
-    now = dt.datetime.now(dt.UTC)
-    assert promote_due(tracker, run_id, now, FRIDAY, CAL, cfg) == ([], ["AAA"])
-
-
-@pg
-def test_review_required_never_promotes(tracker, conn, cfg):
-    run_id, _ = _ledger_ready(tracker, conn)
-    _age(conn, 200)
-    gate = cfg.why_gate.model_copy(update={"mode": "review_required"})
-    config = cfg.model_copy(update={"why_gate": gate})
-    now = dt.datetime.now(dt.UTC)
-    assert promote_due(tracker, run_id, now, FRIDAY, CAL, config) == ([], ["AAA"])
-
-
-@pg
-def test_midweek_entry_is_never_auto_promoted(tracker, conn, cfg):
+def test_booked_entry_survives_a_rerun_with_a_different_grade(tracker, conn, cfg):
     run_id = open_run(tracker)
-    put(tracker, run_id, entry(), source="midweek_checkin")
-    _age(conn, 200)
-    now = dt.datetime.now(dt.UTC)
-    assert promote_due(tracker, run_id, now, FRIDAY, CAL, cfg) == ([], [])
-
-
-@pg
-def test_promotion_sweep_spends_no_api_calls(tracker, conn, cfg):
-    _ledger_ready(tracker, conn)
-    _age(conn, 49)
-    ctx = RunContext(
-        config=cfg,
-        api=None,
-        pool=None,
-        tracker=tracker,
-        calendar=CAL,
-        today=D("2026-11-08"),
-        now=dt.datetime.now(dt.UTC),
-        version=VERSION,
-        sha256="abcd",
-    )
-    state = execute(ctx, run_promotion)
-    assert state.status == "succeeded"
-    assert rows(conn, "select count(*) n from signals where not provisional")[0]["n"] == 1
+    first = put(tracker, run_id, entry(provisional=False, why_grade="A"))
+    again = put(tracker, run_id, entry(provisional=False, why_grade="C"))
+    assert again.action == UNCHANGED and again.signal_id == first.signal_id
 
 
 def _closed_position(tracker, conn, run_id):
@@ -481,22 +374,3 @@ def test_hash_ignores_run_and_version():
     base = {"symbol": "A", "signal_date": FRIDAY, "stop": 1.0}
     assert content_hash({**base, "run_id": 1}) == content_hash({**base, "run_id": 2})
     assert content_hash(base) != content_hash({**base, "stop": 2.0})
-
-
-def test_review_rejects_a_number():
-    with pytest.raises(ValueError):
-        Review.model_validate_json(json.dumps({"why_grade": "A", "why_text": "x", "vol_mult": 9}))
-
-
-def test_review_packet_drops_low_priority_fields_first():
-    long = entry(notes="x" * 400)
-    long.raw["flags"] = ["f" * 300]
-    long.raw["data_gaps"] = ["g" * 300]
-    full = review_packet(long, 10000)
-    assert {"flags", "data_gaps", "numbers", "notes"} <= set(full)
-    no_flags = review_packet(long, len(json.dumps(full)) - 1)
-    assert "flags" not in no_flags and "data_gaps" in no_flags
-    tight = review_packet(long, 500)
-    assert len(json.dumps(tight)) <= 500
-    assert tight["symbol"] == "AAA" and tight["questions"]
-    assert "flags" not in tight and "data_gaps" not in tight and "notes" not in tight

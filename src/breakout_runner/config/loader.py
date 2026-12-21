@@ -25,7 +25,6 @@ DUPLICATE_CONCEPTS = {
     "risk.half_size_factor": "ledger_mirror.reduced_size_multiple",
     "trim.trim_fraction": "ledger_mirror.trim_fraction",
     "trim.gain_trigger_pct": "ledger_mirror.trim_multiple",
-    "universe.min_market_cap_cr": "screens.common",
     "universe.min_avg_volume_1y": "screens.common",
     "universe.max_debt_to_equity": "screens.common",
     "universe.max_pledged_pct": "screens.common",

@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from statistics import median
 from typing import Any
 
-from ..client.endpoints import SignalRow
 from ..config.models import Config
 from ..data.bars import DailyBar, WeeklyBar
 from ..indicators.weekly import Metrics, close_location
+from .entry import required_multiple, required_volume
 from .types import Decision, SetupKind, Verdict
 
 CARRIED = {
@@ -75,6 +75,8 @@ class WeekToDate:
     projected_pct_of_required: float | None
     near_trigger: bool
     distribution: list[str]
+    trigger: float | None
+    required: int | None
 
 
 def distribution_flags(
@@ -108,8 +110,11 @@ def distribution_flags(
 def week_to_date(
     item: FridayItem, week: WeeklyBar, metrics: Metrics, daily: list[DailyBar], config: Config
 ) -> WeekToDate:
-    trigger, stop = item.trigger, item.stop
-    required = item.req_vol_abs
+    # The pivot and volume needed come from today's bars; Friday's row may be a week old.
+    trigger, stop = metrics.pivot or item.trigger, item.stop
+    required = None
+    if metrics.baseline:
+        required = required_volume(metrics, required_multiple(metrics, config))
     base = config.data.session_base
     pct = projected = None
     if required:
@@ -133,6 +138,8 @@ def week_to_date(
             to_trigger is not None and 0 <= to_trigger <= config.midweek.near_trigger_pct
         ),
         distribution=distribution_flags(daily, week, trigger, config),
+        trigger=trigger,
+        required=required,
     )
 
 
@@ -157,16 +164,19 @@ def evaluate_midweek(
 
     label = f"{config.data.partial_week_label} ({wtd.sessions} sessions)"
     projected = wtd.projected_pct_of_required
-    if wtd.crossed and projected is not None and projected >= 100:
-        verdict, what = Verdict.ENTRY, f"Crossed {fmt(item.trigger)} on pace for the volume."
+    level = fmt(wtd.trigger)
+    if wtd.crossed and projected is None:
+        verdict, what = Verdict.WAIT, f"Crossed {level}; the volume needed is unknown."
+    elif wtd.crossed and projected >= 100:
+        verdict, what = Verdict.ENTRY, f"Crossed {level} on pace for the volume."
     elif wtd.crossed:
-        verdict, what = Verdict.WAIT, f"Crossed {fmt(item.trigger)} but volume is behind pace."
+        verdict, what = Verdict.WAIT, f"Crossed {level} but volume is behind pace."
     elif wtd.near_trigger:
         verdict = Verdict.WAIT_ALERT
-        what = f"Within {fmt(wtd.to_trigger_pct)}% of {fmt(item.trigger)}: set the alert."
+        what = f"Within {fmt(wtd.to_trigger_pct)}% of {level}: set the alert."
     else:
         verdict = CARRIED[item.verdict]
-        what = f"{fmt(wtd.to_trigger_pct)}% from the trigger {fmt(item.trigger)}."
+        what = f"{fmt(wtd.to_trigger_pct)}% from the trigger {level}."
     notes = (
         f"{label}, provisional, confirm on the weekly close. {what} "
         f"Week high {fmt(wtd.high)}, low {fmt(wtd.low)}, last {fmt(wtd.close)}. "
@@ -198,20 +208,15 @@ def evaluate_midweek(
         },
         signal_close=wtd.close,
         pivot=metrics.pivot,
-        alert_trigger=item.trigger,
+        alert_trigger=wtd.trigger,
         stop=item.stop,
         stop_basis="cap8" if item.stop else None,
         risk_pct=rnd(risk),
         vol_mult=rnd(metrics.vol_mult),
-        req_vol_abs=item.req_vol_abs,
+        req_vol_abs=wtd.required,
         sma13=rnd(metrics.sma13),
         sma13_rising=metrics.sma13_rising,
         dist_sma_pct=rnd(metrics.dist_sma_pct),
         close_loc=rnd(metrics.close_loc),
         liquidity_tier=liquidity_tier,
     )
-
-
-def new_high_names(rows: list[SignalRow], tracked: set[str]) -> list[str]:
-    """52-week-high names not on Friday's list, for the summary, marked as such."""
-    return sorted({r.symbol for r in rows if r.symbol not in tracked})

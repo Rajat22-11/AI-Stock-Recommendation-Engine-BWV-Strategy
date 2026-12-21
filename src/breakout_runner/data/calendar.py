@@ -1,18 +1,21 @@
-"""D-03: sessions are weekdays minus holidays, plus listed special sessions."""
+"""D-03: sessions are weekdays the exchange published an archive for, plus configured special ones.
+
+A weekday with no archive is a holiday. A full weekend session (Budget Day) is listed in config,
+and so is a short one (Muhurat): a short session is not a session, so it counts in no volume
+and no week."""
 
 from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from ..client.endpoints import Holiday, TapetideApi
+from ..client.http import ApiError, ServiceUnavailable
 from ..config.models import Data
-from ..units import DAYS_PER_WEEK, LAST_DAY_OF_LAST_MONTH, LAST_MONTH, WEEKDAY_FRIDAY
+from ..units import DAYS_PER_WEEK, WEEKDAY_FRIDAY
 
 ONE_DAY = dt.timedelta(days=1)
-FULL_CLOSURE = "FULL"
 
 
 def week_monday(day: dt.date) -> dt.date:
@@ -20,11 +23,19 @@ def week_monday(day: dt.date) -> dt.date:
 
 
 class TradingCalendar:
-    def __init__(self, holidays: Iterable[dt.date], special_sessions: Iterable[dt.date] = ()):
+    def __init__(
+        self,
+        holidays: Iterable[dt.date],
+        special_sessions: Iterable[dt.date] = (),
+        short_sessions: Iterable[dt.date] = (),
+    ):
         self.holidays = frozenset(holidays)
         self.special_sessions = frozenset(special_sessions)
+        self.short_sessions = frozenset(short_sessions)
 
     def is_session(self, day: dt.date) -> bool:
+        if day in self.short_sessions:
+            return False
         if day in self.special_sessions:
             return True
         return day.weekday() <= WEEKDAY_FRIDAY and day not in self.holidays
@@ -73,22 +84,55 @@ class TradingCalendar:
         return sum(1 for d in self.week_sessions(day) if d <= day)
 
 
-def closed_days(rows: Iterable[Holiday]) -> list[dt.date]:
-    return [dt.date.fromisoformat(r.date) for r in rows if (r.type or FULL_CLOSURE) == FULL_CLOSURE]
+def _read_cache(cache: Path) -> tuple[set[dt.date], set[dt.date]]:
+    if not cache.exists():
+        return set(), set()
+    stored = json.loads(cache.read_text("utf-8"))
+    return (
+        {dt.date.fromisoformat(d) for d in stored.get("open", [])},
+        {dt.date.fromisoformat(d) for d in stored.get("closed", [])},
+    )
 
 
-def load_calendar(api: TapetideApi, cache: Path, today: dt.date, cfg: Data) -> TradingCalendar:
-    """Holidays cost a unit, so they are cached for calendar_cache_days."""
-    if cache.exists():
-        stored = json.loads(cache.read_text("utf-8"))
-        age = (today - dt.date.fromisoformat(stored["fetched_on"])).days
-        if 0 <= age <= cfg.calendar_cache_days:
-            holidays = [dt.date.fromisoformat(d) for d in stored["holidays"]]
-            return TradingCalendar(holidays, cfg.special_sessions)
-    start = dt.date(today.year - 1, 1, 1)
-    end = dt.date(today.year + 1, LAST_MONTH, LAST_DAY_OF_LAST_MONTH)
-    holidays = closed_days(api.holidays(start, end))
+def _write_cache(cache: Path, opened: set[dt.date], closed: set[dt.date]) -> None:
     cache.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"fetched_on": today.isoformat(), "holidays": [d.isoformat() for d in holidays]}
+    payload = {
+        "open": sorted(d.isoformat() for d in opened),
+        "closed": sorted(d.isoformat() for d in closed),
+    }
     cache.write_text(json.dumps(payload), "utf-8")
-    return TradingCalendar(holidays, cfg.special_sessions)
+
+
+def load_calendar(
+    has_archive: Callable[[dt.date], bool],
+    cache: Path,
+    today: dt.date,
+    cfg: Data,
+    known_sessions: Iterable[dt.date] = (),
+) -> tuple[TradingCalendar, str | None]:
+    """The calendar, and a note when the archive could not be asked about every day.
+
+    Each weekday before `today` in the window is asked about once: an archive means a session,
+    none means a holiday. Past answers never change, so they are kept in `cache`, and days the
+    caller already has bars for (`known_sessions`) are not asked about. Today is never recorded
+    as closed, because its archive may simply not be out yet. If the archive source fails, the
+    days not yet known are treated as sessions and the note says so.
+    """
+    opened, closed = _read_cache(cache)
+    opened |= set(known_sessions)
+    note = None
+    day = today - dt.timedelta(days=cfg.calendar_window_days)
+    asked = False
+    while day < today:
+        if day.weekday() <= WEEKDAY_FRIDAY and day not in opened and day not in closed:
+            try:
+                (opened if has_archive(day) else closed).add(day)
+                asked = True
+            except (ApiError, ServiceUnavailable) as exc:
+                problem = type(exc).__name__
+                note = f"archive calendar incomplete ({problem}); unknown days count as sessions"
+                break
+        day += ONE_DAY
+    if asked:
+        _write_cache(cache, opened, closed)
+    return TradingCalendar(closed, set(cfg.special_sessions), set(cfg.short_sessions)), note

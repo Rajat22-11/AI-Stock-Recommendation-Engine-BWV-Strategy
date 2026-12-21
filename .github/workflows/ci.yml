@@ -30,7 +30,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - name: Validate the config
-        run: python -m breakout_runner.cli check-config --no-tokens-required
+        run: python -m breakout_runner.cli check-config --no-keys-required
       - name: Config schema is current
         run: python tools/export_schema.py --check
       - name: No numeric literals in strategy code

@@ -2,7 +2,7 @@
 
 Author: Claude, 5 Nov 2026. Purpose: show exactly how I would build the deterministic runner, with every decision written as a numbered, testable rule, so explore can confirm, refute or refine each one instead of guessing my intent.
 
-Companion files in `docs/`: `breakout.config.yaml` (every number), `tracker-context.md` (Supabase schema and ledger), `skills/breakout-with-volume-strategy/` (the skill), `fixtures/ACMESOLAR_weekly.csv` (real bars), `tapetide-openapi.json` (API).
+Companion files in `docs/`: `breakout.config.yaml` (every number), `tracker-context.md` (Supabase schema and ledger), `skills/breakout-with-volume-strategy/` (the skill), `fixtures/ACMESOLAR_weekly.csv` (real bars).
 
 ## 0. Evidence legend and honesty limits
 
@@ -10,7 +10,7 @@ Every claim carries a tag:
 
 | Tag | Meaning |
 |---|---|
-| `[PROBED]` | I called the live Tapetide data on 5 Nov 2026 and saw this. |
+| `[PROBED]` | I called the live data source on 5 Nov 2026 and saw this. |
 | `[SPEC]` | Read from the OpenAPI file only; not called. |
 | `[DB]` | Read from your Supabase project (schema, config rows, SQL function bodies). |
 | `[SKILL]` | Stated in the Breakout skill or its references. |
@@ -18,7 +18,7 @@ Every claim carries a tag:
 | `[DECISION]` | A design choice I am making where the sources are silent. Explore should challenge these first. |
 | `[UNPROBED]` | Could not be tested; must be verified before the rule is trusted. |
 
-**Limit that matters:** the sandbox shell cannot reach `api.tapetide.com` (proxy returns 403) and I hold no REST token. All `[PROBED]` calls went through the **Tapetide MCP tools**, which read the same datasets and share the same quota, but their envelopes differ from REST (see F-01). Field values and semantics are therefore real; exact REST JSON paths are `[SPEC]`. The first implementation task must be a smoke test of each REST route with a real token (rule T-01).
+**Note:** this document is the original rule specification. The data-source rules (D-xx, Q-xx, T-xx) were written for the retired REST source; the current sources are in the active OpenSpec change under `openspec/changes/`.
 
 ---
 
@@ -48,11 +48,11 @@ Every claim carries a tag:
 
 ## 2. Architecture rules (M = module)
 
-- **M-01 Layers (one-way dependencies):** `config` -> `client` (Tapetide REST only) -> `data` (calendar, bars, quality flags) -> `indicators` (pure) -> `rules` (pure: setup, triggers, stages, verdict) -> `writer` (Supabase). `rules` and `indicators` import nothing from `client` or `writer`; they take dataclasses and return dataclasses. This is what makes golden tests possible.
+- **M-01 Layers (one-way dependencies):** `config` -> `client` (NSE archive, MCapital, Vigil, Gemini) -> `data` (calendar, bars, quality flags) -> `indicators` (pure) -> `rules` (pure: setup, triggers, stages, verdict) -> `writer` (Supabase). `rules` and `indicators` import nothing from `client` or `writer`; they take dataclasses and return dataclasses. This is what makes golden tests possible.
 - **M-02 No literals in code:** any number that appears in the skill or this document lives in `breakout.config.yaml`. A repo check (grep for numeric literals outside `config/` and tests, excluding 0, 1, 100) runs in CI. Allowed constants: unit conversions (100, 1e7 for Rs-to-crore), weekdays.
 - **M-03 Determinism:** `evaluate(symbol_inputs, config, asof_week) -> Decision` has no I/O, no clock, no randomness. The same inputs and the same config hash produce byte-identical output (sorted keys, rounded to config `output.price_decimals`).
 - **M-04 Every Decision carries its evidence:** the measured numbers and the rule IDs that fired (`rules_fired: ["S1-03","S1-07"]`) go into `signals.raw` jsonb and a human line into `signals.notes`. This reproduces the skill's "show your numbers" rule.
-- **M-05 Claude boundary** is a data contract, not a call: the runner writes provisional signals and a JSON "review packet" per shortlisted name; Claude (or a human) reads the packet and writes the why-grade through a superseding row (L-01..L-05).
+- **M-05 Model boundary** is a data contract: the runner computes every number; a model grades only the why (A-D) from supplied public filings, and its output never changes a price, volume or ratio.
 
 ## 3. Config governance rules (C)
 
@@ -60,21 +60,21 @@ Every claim carries a tag:
 - **C-02 Version stamp:** `config_hash = sha256(canonical YAML)`; `skill_version = YYYY-MM-DD-<first 8 hex of config_hash>` where the date is the config file's commit date; inserted into `skill_versions` (`on conflict do nothing`) with `summary` listing the changed keys against the previous version. Every `runs` and `signals` row carries it. `[DECISION]` (the existing format is date + sha of SKILL.md; this keeps the format and changes the hashed object.)
 - **C-03 Ownership of overlapping parameters** `[DECISION]`: parameters the **SQL ledger** reads (`paper_capital, position_cap_pct, risk_per_trade_pct, stop_cap_pct, trim_multiple, trim_fraction, reduced_size_multiple, max_open_positions, cost_roundtrip_*`) are owned by the Supabase `config` table. The YAML holds the same keys under `ledger_mirror:`; at start-up the runner compares them with the table and **aborts with a diff if they differ** (never silently overwrites). A `--sync-ledger-config` flag writes YAML values to the table after a human confirms. Everything else is YAML-only.
 - **C-04 Edits:** changing a number is a pull request touching only the YAML; CI runs the golden tests against the new values and posts the changed outputs, so a tweak shows its effect before merge.
-- **C-05 Secrets never in config:** `TAPETIDE_TOKEN`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TELEGRAM_*` are environment variables only.
+- **C-05 Secrets never in config:** `MCAPITAL_API_KEY`, `GEMINI_API_KEY_n`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `TELEGRAM_*` are environment variables only.
 
 ## 4. Data rules (D)
 
-- **D-01 Calendar first (free):** call `GET /v1/market/status` (free). If `is_trading_day=false`, exit 0 with a `skipped_non_trading_day` log and no Tapetide data calls. `[SPEC]`
+- **D-01 Calendar first (free):** ask the NSE archive whether a file exists for the day (a HEAD request). If the day is not a session, exit 0 with a `skipped_non_trading_day` log and no data calls. `[SPEC]`
 - **D-02 Fetch windows in weeks, converted to days:** `weekly_bars_to_fetch_weeks` (default 110, enough for 52w pivot + 20w baseline + a 104-week correction scan) -> `days = ceil(weeks*7)+7`. One `GET /v1/stocks/{symbol}/price?interval=weekly&days=...` per symbol. If `meta.window.truncated` or fewer rows than needed, page with `end_date=next_cursor` (counts toward quota); record `history_short` when the stock simply has fewer bars (new listing).
-- **D-03 Holiday calendar:** `GET /v1/market/holidays?from=<Jan 1 of year-1>&to=<Dec 31 of year+1>`; cache in Supabase `config` or a repo JSON file with TTL `calendar_cache_days`. Trading sessions = Mon-Fri minus holidays, plus any special weekend sessions listed (F-13 shows a Sunday 1 Feb 2026 index bar), so the calendar must accept non-weekday sessions.
-- **D-04 Week identity:** `week_key` = Monday date of the bar (Tapetide). `week_last_session` = last trading session in that Mon-Sun span from D-03. `signal_date` written to the tracker = `week_last_session` of the last completed week.
+- **D-03 Holiday calendar:** from the exchange source's holiday list (current year only; earlier years are kept from the cache), cached for `calendar_cache_days`; if the source fails the cache is used and the run records a note. A special session shorter than `short_session_below_minutes` (Muhurat) is not a session: it adds no volume and no session count, though its prices stay in the weekly bar. A full-length special session (Budget Day) counts. Past Muhurat dates are listed in `data.short_sessions`.
+- **D-04 Week identity:** `week_key` = Monday date of the bar. `week_last_session` = last trading session in that Mon-Sun span from D-03. `signal_date` written to the tracker = `week_last_session` of the last completed week.
 - **D-05 Completeness test:** a weekly bar is **complete** iff `data_through >= week_last_session`, where `data_through` = the latest date in the symbol's daily bars (D-06). Otherwise label `PARTIAL (n sessions)` with `n` = trading sessions from the Monday through `data_through`. Triggers are judged only on the last complete bar; the partial bar is used only for mid-week provisional rows (O-05).
 - **D-06 Daily call per shortlisted symbol:** `GET /price?interval=daily&days=30` (about 20 rows): gives `data_through`, ATR(14) (needs 15 bars), 20-session median traded value, circuit heuristic, and the latest close for entry-zone maths. Skipped for symbols dropped earlier in the funnel.
 - **D-07 Sessions per week** for volume normalisation = count of D-03 sessions in that week up to `min(week_last_session, data_through)`. No extra API call.
-- **D-08 Corporate-action correction** `[UNPROBED on a split name]`: for each bar, `adj_factor = raw_close/close` when `raw_close` is not null. If `adj_factor` is not constant (relative spread > `corp_action_tolerance_pct`, default 0.5%) anywhere in the 20-week baseline window or the 52-week pivot window, set flag `corporate_action_in_window`, and replace volume by `volume * adj_factor` for bars before the change (shares in today's terms). If `raw_close` is null for any baseline bar, do not substitute; flag `raw_missing` and **downgrade the trigger to WAIT** unless config `allow_raw_missing_trigger=true`.
+- **D-08 No volume correction:** the price source adjusts volume as well as price for splits and bonuses, so volume is used as received and `price_bars.raw_close` is left null.
 - **D-09 Nulls:** a null OHLC/volume in the window makes that bar unusable; if more than `max_null_bars` (default 1) bars in the baseline are unusable, the symbol gets `data_quality=insufficient` and verdict WAIT with the reason in notes. Never fill with zero or carry forward silently.
 - **D-10 Units:** all money in Rs, market cap in Rs crore; convert at the client boundary only (`1 Cr = 1e7`). Percent fields are percent numbers (7.5 = 7.5%), never fractions.
-- **D-11 Retry/idempotent reads:** GETs retry on 5xx and network errors up to `http.retries` with exponential backoff; errors are refunded by Tapetide `[SPEC]`. 429 honours `Retry-After`; if `X-RateLimit-Remaining == 0` stop the run (Q-04). 400/404 for one symbol: log, mark `symbol_error`, continue.
+- **D-11 Retry/idempotent reads:** GETs retry on 5xx and network errors up to `http.retries` with exponential backoff; 429 honours `Retry-After`; if `X-RateLimit-Remaining == 0` stop the run (Q-04). 400/404 for one symbol: log, mark `symbol_error`, continue.
 
 ## 5. Indicator rules (I) - all on the last complete weekly bar `t` unless stated
 
@@ -82,7 +82,7 @@ Let `bars[k]` be completed weekly bars, `t` the latest.
 
 - **I-01 Pivot:** `pivot = max(high[t-L .. t-1])`, `L = indicators.pivot_lookback_weeks` (52). The breakout bar itself is excluded.
 - **I-02 Breakout close:** `close[t] > pivot` (strict). Also report whether the prior bar was already above its own pivot (`already_broke_out`), and `prior_ath_just_above` (any high in the longest history within `ath_proximity_pct` above the pivot).
-- **I-03 Normalised volume:** `nv[k] = volume[k] * session_base / sessions[k]` (`session_base`=5; D-07), with D-08 applied. `baseline = median(nv[t-20 .. t-1])` (`volume_baseline: median`, 20 weeks). `vol_mult = nv[t] / baseline`.
+- **I-03 Normalised volume:** `nv[k] = volume[k] * session_base / sessions[k]` (`session_base`=5; D-07). `baseline = median(nv[t-20 .. t-1])` (`volume_baseline: median`, 20 weeks). `vol_mult = nv[t] / baseline`.
 - **I-04 SMAs:** `SMA_n[t] = mean(close[t-n+1..t])` for n in `sma_weeks` (13,26,39,52). If fewer than n bars exist the value is null and the dependent test is `unknown`, not false. `slope13 = SMA13[t] - SMA13[t-slope_lookback_weeks]`; `rising = slope13 > 0`. `dist_sma_pct = (close/SMA13 - 1)*100`. `stacked = SMA13 > SMA26 > SMA39 > SMA52`.
 - **I-05 Close location:** `(close-low)/(high-low)`; null if high==low.
 - **I-06 Correction (Setup A condition 1)** `[DECISION]`: over `window = bars[t-correction_lookback_weeks .. t-1]` (104) compute the **maximum drawdown** with running peak of `high` and trough of `low`: `correction_pct = (peak-trough)/peak*100`, plus `peak_date`, `trough_date`, `weeks_taken`. The skill says "from the prior all-time or 52-week high ... 40-60%+ over months"; max drawdown in the lookback is my operational reading. ACMESOLAR on 14 Sep 2026: 39.6% (peak 324.30 on 2025-09-15, trough 195.90 on 2026-01-26, 19 weeks).
@@ -90,7 +90,7 @@ Let `bars[k]` be completed weekly bars, `t` the latest.
 - **I-08 Base range:** `(max(high)-min(low))/min(low)*100` over the last `base_window_weeks` (8) completed weeks before `t`; classify tight (<=12), normal (<=20), loose (<=30), not-a-base (>30). ACMESOLAR: 24.9% (loose -> needs >=3x volume on the break per the calibration guide).
 - **I-09 ATR:** daily `ATR14` = Wilder's smoothing over the last 14 true ranges from the D-06 bars; `atr_pct = ATR14/close*100`. Fallback: weekly ATR14/2.27 if daily bars are unavailable, with flag `atr_from_weekly`. (Do not use the screener's `atr_14` for the final decision; it is for pre-filtering only.)
 - **I-10 Traded value:** `median(close*volume over last 20 sessions)/1e7` Rs crore. `liquidity_tier = 'thin'` if below `thin_turnover_cr` (5) else `'liquid'` (matches the tracker protocol).
-- **I-11 Overextension peaks (for Trigger B):** series `d[k] = dist_sma_pct[k]`. A local peak is `d[k]` the maximum within `+-peak_window_weeks` (3) and `d[k] >= min_peak_dist_pct` (10). Take the last `overext_peaks_to_measure` (3) peaks in `overext_lookback_weeks` (104). `own_threshold = median(peak values)`; if fewer than `overext_min_peaks` (2) peaks exist, no threshold (`insufficient_history`).
+- **I-11 Overextension threshold (for Trigger B):** series `d[k] = dist_sma_pct[k]` over `overext_lookback_weeks` (104). A stretch starts at the first week with `d >= min_peak_dist_pct` (10) and ends at the first later week with `d <= overext_reset_dist_pct` (2); its peak is the largest `d` inside it. Only **completed** stretches count: a run still in progress never sets its own threshold. `own_threshold = median(peaks of the last overext_peaks_to_measure (3) completed stretches)`; with fewer than `overext_min_peaks` (2) there is no threshold (`insufficient_history`).
 - **I-12 Circuit heuristic** `[DECISION]`, because no circuit-band route exists: count sessions in the last 20 where `high==low` or (`close==high` and `change_pct>= circuit_pct_min`); if count >= `circuit_sessions_flag` (3) set `circuit_suspect` and apply the stop-executability warning (S1-12).
 
 **Calculations added after review (previously only implied):**
@@ -98,7 +98,7 @@ Let `bars[k]` be completed weekly bars, `t` the latest.
 - **I-14 Higher-high / higher-low structure (selection signal 3):** within the last `structure_lookback_weeks` (26), find 3-bar pivot highs and pivot lows; pass iff the last `hh_hl_pivots` (2) pivot highs are rising and the last 2 pivot lows are rising; `unknown` if fewer pivots exist.
 - **I-15 Holdings trend (selection signal 6, optional, default off):** from the shareholding route, `d_promoter` and `d_inst = d_FII + d_DII` between the last two quarters; `rising` iff `d_promoter >= 0 and d_inst > 0`. If any bucket moves more than `holdings.reclass_warn_pp` (5) in one quarter, tag `possible_reclassification` and do not count it as a pass (the tool itself warns about this).
 - **I-16 Short history:** fewer than `indicators.min_pivot_weeks` (26) bars -> `history_short`, verdict WAIT with reason; SMAs whose window exceeds the available bars are null and `stacked` is `unknown`.
-- **I-17 Partial-week volume (mid-week rows only):** `nv_partial = volume_so_far * session_base / sessions_elapsed`, compared with the same 20-week median baseline; row is provisional and labelled `PARTIAL (n sessions)`.
+- **I-17 Partial-week volume (mid-week rows only):** `nv_partial = volume_so_far * session_base / sessions_elapsed`, compared with the same 20-week median baseline; row is provisional and labelled `PARTIAL (n sessions)`. The mid-week pivot and required volume are recomputed from the bars of the current run (never read from the stored watchlist row); the stored trigger is used only when no pivot can be computed, and if the required volume is unknown a crossed trigger is reported as WAIT.
 - **I-18 Exposure:** `current_exposure_pct = qty_open * close / paper_capital * 100`; `rupee_risk = position_value * stop_pct/100`, shown in notes ("show the rupee risk").
 - **I-19 Base-quality tag** (calibration §9) is computed from I-08 plus the volume trend inside the window (`dry_up` if mean `nv` over the window <= baseline) and used as the third ranking tie-breaker for WAIT_ALERT rows: tight+dry_up > normal > loose.
 
@@ -111,18 +111,18 @@ Let `bars[k]` be completed weekly bars, `t` the latest.
 - **U-03 Paging:** request `limit=50`, `sort=Return on capital employed`, `order=desc`; follow `meta.next_cursor` until null (keep query, sort, order unchanged) or until `screens.max_rows` is reached. Expected cost: Q1 1 call (34 rows on 5 Nov), Q2 1-2 calls.
 - **U-04 Row re-verification:** for every row recompute from returned columns: `down_pct < down_from_52w_high_lt`, `cmp > 50_dma`. A mismatch increments `screen_drift`; if drift exceeds `screen_drift_max_pct` of rows, the run alerts and treats the screen result as untrusted (WATCH-only output).
 - **U-05 Fundamental grade (offline, from the row):** A: ROCE >= 20 and profit var >= 20 and sales var >= 15. B: ROCE >= 12 and both var > 0. C: otherwise. **Drop** (symbol listed only): quarterly profit < 0 (`np_qtr < 0`) or profit var < -30. Missing ROCE or var -> grade `unknown` (kept, ranked last), never A/B. The grade sets rank and size notes only, never a gate (skill).
-- **U-06 Post-filters on bars** (need D-02 data): `close <= 1.15*SMA13` (trigger) / `<= 1.10*SMA13` (alert); `vol_mult` within the trigger band; `atr_pct` <= 5 trigger / <= 4 alert; discard if more than 10% below the 52-week high. All thresholds from `screens.post_filters`.
+- **U-06 Post-filters on bars** (need D-02 data): `close <= 1.15*SMA13` (trigger) / `<= 1.10*SMA13` (alert); `vol_mult` within the trigger band; `atr_pct` <= 5 trigger / <= 4 alert; discard if more than 10% below the 52-week high. All thresholds from `screens.post_filters`. The trigger-side `SMA13` cap drops only names that have **not** closed above the pivot. A breakout beyond the cap stays in the scan and is recorded as **WAIT** (extended), never ENTRY.
 - **U-07 Ranking (deterministic, stable sort):** (1) trigger state (Q1 before Q2); (2) fundamental grade A>B>C>unknown; (3) `abs(vol_mult - 2.5)` ascending (nearest the 2-3x sweet spot); (4) `dist_sma_pct` ascending; (5) symbol ascending as the final tie-break. `priority_rank` = position after sorting. Deep-verify at most `max_deep_verify` (8) names; the rest are written as WAIT_ALERT/WAIT without the optional calls.
 - **U-08 Universe size context** (for the run summary only): one technical-screen call with `limit=1` and floors (`close>=min_price`, `market_cap_cr>=min_market_cap_cr`, `avg_volume_30d>=min_avg_volume`) reads `meta.total_matches`. Optional (`context_calls: true`).
 - **U-09 Surveillance:** if `surveillance.check`, call `GET /v1/market/surveillance?framework=asm` and `gsm` (paged), build a symbol set once per run; membership sets `surveillance_flag` and is written into `notes` and `raw`. It never auto-blocks a trigger (the skill says "flag them"); `surveillance.block_entry: false` by default.
 
 ## 7. Relative strength rules (R)
 
-- **R-01 Source:** one call `GET /v1/market/heatmap/{rs.universe_index}?limit=500` (default `nifty-500`; `nifty-total-market` needs a second page). Use `change_pct_3m`, `change_pct_6m`, `change_pct_1y`.
-- **R-02 Formula** `[DECISION]`: the skill's weights are 0.4 (3M) + 0.2 (6M) + 0.2 (9M) + 0.2 (12M). No 9M return exists in the universe data, so the 9M leg is dropped and weights are renormalised: 3M 0.5, 6M 0.25, 12M 0.25 (config `rs.weights`; they must sum to 1.0 or C-01 aborts). Output is labelled `rs_method: "approx_3_windows"`.
-- **R-03 Percentile for any candidate:** compute the same weighted score for every constituent, then `rs = 100 * count(universe_score < candidate_score) / count(universe)`. The candidate's own 3M/6M/12M returns come from its weekly bars (13, 26, 52 weeks back) so a stock outside the index still gets a percentile against the index. Constituents with a null window are excluded from the universe count.
-- **R-04 Use:** `rs >= min_rs (80)` passes the signal; `>= 90` is "ideal". Below 80 is a near-miss (note it, do not disqualify; watchlist is soft). If the heatmap call failed, `rs` is `unavailable` and the signal counts as unknown, not failed.
-- **R-05 Caveat to preserve in notes:** Nifty 500 percentiles overstate small-cap RS versus the whole market; the label says so.
+- **R-01 Source (changed 2026-12-21):** the stored NSE daily bars. Closes now and 13, 26, 39 and 52 weeks back are read for every stored name of the configured series (`rs.series`, EQ), excluding names whose price history a corporate action broke.
+- **R-02 Formula** `[SKILL]`: 0.4 (3M) + 0.2 (6M) + 0.2 (9M) + 0.2 (12M), config `rs.weights`, which must sum to 1.0. This ordered 16 sampled stocks as the Market Strength rating does (Spearman 0.997, 2026-12-21); the earlier 3-window version scored 0.974. Output is labelled `rs_method: "weighted_4_windows"`.
+- **R-03 Percentile for any candidate:** compute the same weighted score for every name in the RS universe, then `rs = 100 * count(universe_score < candidate_score) / count(universe)`. The candidate's own returns come from its weekly bars (13, 26, 39, 52 weeks back). Names with a missing anchor are excluded from the universe count.
+- **R-04 Use:** `rs >= min_rs (80)` passes the signal; `>= 90` is "ideal". Below 80 is a near-miss (note it, do not disqualify; watchlist is soft). If the stored bars gave no scores, `rs` is `unavailable` and the signal counts as unknown, not failed.
+- **R-05 Caveat to preserve in notes:** Market Strength ranks Nifty 500 plus Microcap 250 (about 1,400 names); this ranks every stored EQ name, so percentiles can differ by a few points.
 
 ## 8. Stage 1: Buy rules (S1)
 
@@ -144,10 +144,11 @@ Evaluated for every candidate that survived U-06, on the last complete weekly ba
 
 | # | Condition | Verdict | Provisional |
 |---|---|---|---|
-| 1 | data_quality insufficient, or corporate-action unresolved, or `raw_missing` without override | WAIT (reason in notes) | no |
+| 1 | data_quality insufficient | WAIT (reason in notes) | no |
 | 2 | S1-05 (ATR > 7%) | NO_GO | no |
 | 3 | `no_base` and not triggered | NO_GO | no |
-| 4 | triggered and setup in {A_base, B_flag} | ENTRY (mechanical; why pending, see L-01) | **yes until why-review** |
+| 3a | triggered, setup in {A_base, B_flag} and `close > max_close_to_sma13_trigger * SMA13` (U-06) | WAIT (extended; notes give the multiple and the limit) | no |
+| 4 | triggered and setup in {A_base, B_flag}, no sourced red flag | ENTRY for grade A/B with verified filters, else ENTRY_REDUCED (L-03, L-04) | no |
 | 5 | `breakout_close` true but `vol_mult` < min | WAIT, `req_vol_mult` = 2.0 (or 3.0 if loose base), `req_vol_abs` = ceil(req * baseline * 5) | no |
 | 6 | not broken out, setup valid, `0 <= (pivot-close)/pivot*100 <= alert_max_below_pivot_pct (5)` | WAIT_ALERT: `alert_trigger = pivot`, `req_vol_abs` as above | no |
 | 7 | prior-week trigger not executed (signal older than `signal_valid_weeks` = 1) | WAIT_ALERT at the **new** pivot (no memory of the old signal; S1-10) | no |
@@ -191,12 +192,12 @@ Evaluated for every candidate that survived U-06, on the last complete weekly ba
 
 ## 11. Claude boundary rules (L)
 
-- **L-01 Mechanical vs judgment split:** the runner decides everything numeric; Claude/human decides only: why-grade (A-D) and `why_text`, kill-switch events, ASM/GSM context, and ambiguous cases the runner marks `needs_review`.
-- **L-02 Review packet:** for each ENTRY-row, write `raw.review_packet = {symbol, signal_id, numbers, flags, data_gaps, questions[]}` where `questions` are fixed templates (what drove the move? is other income > 30% of PAT? any promoter selling in open market? auditor remarks? ASM/GSM?).
-- **L-03 Promotion flow** (signals are append-only): the runner inserts `ENTRY, provisional=true, why_grade=NULL`. The review step inserts a **new** row `supersedes=<id>, provisional=false`, verdict `ENTRY` (why A/B) or `ENTRY_REDUCED` (why C/D), `size_pct` halved for reduced, `why_grade`, `why_text`. The ledger only acts on the non-provisional successor.
-- **L-04 Why-gate mode** (`why_gate.mode`): `claude_review` (default: nothing trades until reviewed), `auto_reduced` (the runner promotes unreviewed ENTRY rows to ENTRY_REDUCED after `why_gate.grace_hours` so the paper book is never starved), `auto_full` (testing only). `[DECISION]`, needs the owner's choice.
-- **L-05 Claude is cost-bounded:** at most `max_deep_verify` packets per week; a packet is under `packet_max_chars` so the Claude pass stays small.
-- **L-06 "No data" is data:** every unavailable input (pledge, RS, surveillance, raw_close, EPS) is listed in `raw.data_gaps` and in `signal_rationale.data_gaps`; none is silently treated as pass or fail.
+- **L-01 Mechanical vs judgement split:** the runner decides everything numeric; the grader decides only the why-grade (A-D), `why_text`, the catalyst and red flags, from supplied evidence it must cite.
+- **L-02 Grading:** only completed, triggered breakouts with a base are graded. Every configured key is tried on the first model, then on the next; if all fail the candidate is ungraded and the run continues. A grade of A or B with no valid citation is rejected.
+- **L-03 Booking at scan time:** an entry from a completed week is written final, with a window from the next session (never before the row is written) to the session before the next full scan. A partial week stays provisional. A booked entry is never replaced by a rerun.
+- **L-04 Size:** grade A or B at full size; C, D, ungraded or an unverified fundamental filter at half. ATR and liquidity half sizes still apply, and several reasons together halve only once.
+- **L-05 Red flags:** a flag citing a supplied filing makes the verdict NO_GO; an uncited flag is discarded and noted.
+- **L-06 "No data" is data:** every unavailable input (pledge, RS, surveillance, EPS) is listed in `raw.data_gaps` and in `signal_rationale.data_gaps`; none is silently treated as pass or fail.
 
 ## 12. Output mapping (O) to `signals`
 
@@ -204,9 +205,9 @@ Evaluated for every candidate that survived U-06, on the last complete weekly ba
 - **O-02** Direct columns from sections 5/8: `signal_date, symbol, verdict, provisional, setup, stage, why_grade, why_text, signal_close, pivot, alert_trigger, entry_low, entry_high, stop, stop_basis, trim_price, size_pct, risk_pct, vol_mult, req_vol_mult, req_vol_abs, sma13, sma13_rising, dist_sma_pct, correction_pct, base_range_pct, close_loc, liquidity_tier, priority_rank, window_start, window_end, notes, raw`.
 - **O-03 Enumerations** the DB CHECKs enforce: verdict in the 10 breakout values (underscored: `ENTRY_REDUCED`, `WAIT_ALERT`, `NO_GO`); `setup in ('A_base','B_flag','holding','other')`; `stage 1..4`; `stop_basis in (..., 'cap8', ...)`; `why_grade A-D`; `liquidity_tier liquid|thin`. A pre-insert validator mirrors these so a violation fails in tests, not in production.
 - **O-04 Idempotency:** the table has no unique key. Before inserting, look up non-superseded rows with the same `(strategy, symbol, signal_date, source)`; if `raw.content_hash` matches, skip; if different, insert with `supersedes=<old id>`. Proposed (needs owner approval, no change made): unique index on `(strategy, symbol, signal_date, source) WHERE supersedes IS NULL`.
-- **O-05 Run rhythm:** Friday full scan (`source='weekly_scan'`, run_type `weekly_scan`, non-provisional on complete bars); Mon-Thu `midweek_checkin` (provisional=true always; Q2 plus open-position Stage 4 watch; partial-week triggers allowed only as provisional with `PARTIAL (n sessions)` and per-session-normalised volume).
+- **O-05 Run rhythm:** Friday full scan (`source='weekly_scan'`, run_type `weekly_scan`, non-provisional on complete bars); Mon-Thu `midweek_checkin` (provisional=true always; Q2 plus open-position Stage 4 watch; partial-week triggers allowed only as provisional with `PARTIAL (n sessions)` and per-session-normalised volume). A run counts today's session only after `schedule.market_close` (15:30 IST). A trigger that lands on a closed day up to two days after the full-scan day runs that week's scan, and a manual run may pass `today` to target an earlier date.
 - **O-06 Prices step:** upsert `price_bars` (daily, from the day after the latest stored bar to the last complete session) for symbols with pending/open positions, new ENTRY names, and WAIT_ALERT names of the last 4 weeks, capped at `price_calls_max` (20). Transcription check: last stored close equals the fresh quote/bar close within `price_tolerance_pct` (0.05) or the run is marked partial.
-- **O-07 Ledger step:** after prices, call `select process_ledger('<last complete session>')` via RPC. The runner never writes `positions/events/marks`.
+- **O-07 Ledger step:** after prices, call `select process_ledger('<last complete session>')` via RPC. The runner never writes `positions/events/marks`. In the same transaction it then calls `select process_ledger_orange('<same date>')`, because `process_ledger` replays by deleting every position, including the Orange strategy's.
 - **O-08 Corporate-action guard for stored bars:** if a symbol with a pending/open position shows a changed `adj_factor` versus the stored bars, re-fetch and replace that symbol's stored bars and alert; the ledger replays from scratch each call, so history is repaired on the next `process_ledger`.
 
 ## 13. Orchestration, quota, failure rules (R/Q/E)
@@ -237,7 +238,7 @@ Evaluated for every candidate that survived U-06, on the last complete weekly ba
 2. **Why-gate default** (L-04): `claude_review` vs `auto_reduced`.
 3. **Max-drawdown correction definition** (I-06) and the Setup B qualifier thresholds (S1-01), which the skill leaves open.
 4. **Flag and chop thresholds** (S3-01, S4-03) are my reading of "shallow", "wide-range", "roughly flat"; confirm or replace.
-5. **RS without a 9-month window** (R-02) and Nifty-500 vs total-market universe.
+5. **RS universe**: every stored EQ name versus Market Strength's Nifty Total Market list (R-05).
 6. **Ledger-mirror ownership** (C-03): one-way check (abort on diff) as proposed, or sync automatically?
 7. **Stored bars adjusted vs raw** (O-08): `price_bars` has one close column; which series should it hold when a split lands mid-trade?
 8. **Unique index on `signals`** (O-04): approve a schema change, or keep application-level dedup only?

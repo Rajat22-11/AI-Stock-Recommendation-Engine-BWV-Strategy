@@ -1,0 +1,29 @@
+# Render blueprint for the runner's trigger service. It holds no secret values:
+# every `sync: false` variable is entered in the Render dashboard by the owner.
+services:
+  - type: web
+    name: breakout-runner
+    runtime: python
+    plan: free
+    buildCommand: pip install .
+    startCommand: python -m breakout_runner.cli serve
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: RUNNER_SECRET        # cron-job.org and the owner; header X-Runner-Secret
+        sync: false
+      - key: AUDIT_SECRET         # the Claude audit routine; can only start dry runs
+        sync: false
+      - key: SUPABASE_DB_URL
+        sync: false
+      - key: MCAPITAL_API_KEY
+        sync: false
+      - key: MCAPITAL_API_KEY_2
+        sync: false
+      - key: GEMINI_API_KEY_1
+        sync: false
+      - key: GEMINI_API_KEY_2
+        sync: false
+      - key: GEMINI_API_KEY_3
+        sync: false

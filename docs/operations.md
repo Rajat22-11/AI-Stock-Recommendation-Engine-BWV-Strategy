@@ -1,14 +1,63 @@
 # Operating the runner
 
+## Architecture
+
+```
+cron-job.org / Claude audit routine  --POST /run-->  Render free web service  --> Supabase
+                                                      (python -m breakout_runner.cli serve)
+```
+
+The service has no scheduler of its own. A valid request answers 202 with a `run_ref` and runs the scan in a background thread; one scan runs at a time. The outcome is written to the `runner_audit` table under that `run_ref`.
+
+## Secrets
+
+Set these as environment variables on the Render service (see `render.yaml`) and, for local runs, in `.env`. No value ever goes in the repository.
+
+| Variable | Used for |
+|---|---|
+| `RUNNER_SECRET` | The `X-Runner-Secret` header for cron-job.org and the owner. May start live runs |
+| `AUDIT_SECRET` | The same header for the Claude audit routine. Can only start dry runs |
+| `SUPABASE_DB_URL` | Postgres session-pooler URL for the tracker, `universe_bars` and `runner_audit` |
+| `MCAPITAL_API_KEY` | Fundamentals and adjusted price history |
+| `MCAPITAL_API_KEY_2` | Fallback MCapital key, used when the first is spent or rejected |
+| `GEMINI_API_KEY_1` to `_3` | Why-grading, one key per Google project |
+
+## The request
+
+```
+POST https://<your-service>.onrender.com/run?mode=auto&dry_run=true
+Header: X-Runner-Secret: <RUNNER_SECRET or AUDIT_SECRET>
+```
+
+| Query | Values | Default |
+|---|---|---|
+| `mode` | `auto`, `weekly_scan`, `midweek_checkin`, `sweep` | `auto` |
+| `dry_run` | `true`, `false` | `true` |
+| `today` | `YYYY-MM-DD`, to re-run a date | the IST date |
+
+| Answer | Meaning |
+|---|---|
+| 202 and `{"run_ref": ...}` | The scan started. Read its audit row by `run_ref` |
+| 401 | Missing or wrong secret |
+| 403 | The audit secret asked for `dry_run=false` |
+| 409 | A scan is already running; none was started |
+| 503 | `RUNNER_SECRET` is not set on the service |
+
+`GET /health` answers 200 without a secret.
+
 ## What runs when
 
-GitHub Actions fires the `run` workflow on three schedules. All times are IST.
+All times are IST. The calendar decides what each trigger does: a full scan, a check-in or nothing.
 
-| When | Mode | Tapetide units |
+| When | Request | Notes |
 |---|---|---|
-| Weekdays 19:30 | The calendar picks a full scan, a check-in or nothing | About 55-65 plus 1 per open position on the scan day; up to 25 on a check-in |
-| Saturday 15:00 | Late sweep: only symbols whose bar was missing on Friday | 2 plus 1 per listed symbol; none if nothing is listed |
-| Sunday 21:00 | Promotion: entries past the review grace period, in time for Monday | None |
+| Weekdays 19:20 | `GET /health` | Wakes the free instance; it sleeps after about 15 minutes idle and needs about a minute to start |
+| Weekdays 19:30 | `POST /run?mode=auto&dry_run=false` | The scan reads the NSE archive, then MCapital and Vigil for the labelled names only |
+| Saturday 15:00 | `POST /run?mode=sweep&dry_run=false` | Late sweep: only symbols whose bar was missing on Friday |
+
+Set each cron-job.org job to a 60 second timeout and 3 retries, 2 minutes apart. A retry that finds a scan running gets 409, which is harmless.
+
+During the observation phase none of these jobs exist. The Claude audit routine sends the dry-run request with `AUDIT_SECRET`, waits, and reads the `runner_audit` row for the returned `run_ref`.
 
 ## Running by hand
 
@@ -18,11 +67,11 @@ python -m breakout_runner.cli run --dry-run --mode weekly_scan  # force a mode
 python -m breakout_runner.cli run --dry-run --today 2026-11-06  # a specific date
 ```
 
-In GitHub, use **Actions > run > Run workflow**. Dry run is on by default. The would-be rows are attached to the run as the `rows` artifact.
-
 Without `SUPABASE_DB_URL` a dry run still evaluates the screens, but sees no positions.
 
-GitHub-hosted runners have no IPv6, so the `SUPABASE_DB_URL` secret must be the Supabase **session pooler** string (`postgres.<project-ref>@aws-0-<region>.pooler.supabase.com:5432`), not the direct `db.<ref>.supabase.co` host.
+Render's free instances have no IPv6 either, so `SUPABASE_DB_URL` must be the Supabase **session pooler** string (`postgres.<project-ref>@aws-0-<region>.pooler.supabase.com:5432`), not the direct `db.<ref>.supabase.co` host.
+
+The first run needs the stored bars. Fill them once with `python -m breakout_runner.cli backfill`; it writes only the `universe_bars` table and takes about ten minutes. Later runs append each day.
 
 ## Going live and rolling back
 
@@ -31,25 +80,21 @@ GitHub-hosted runners have no IPv6, so the `SUPABASE_DB_URL` secret must be the 
 - **Off (default):** the database session is read-only, and rows go to `out/`.
 - **On:** the runner writes signals, bars and reviews, and calls `process_ledger`.
 
-To go live, set it to `true` and disable both Claude triggers in the same step, so one writer produces each run's rows.
+To go live, set it to `true`, create the cron-job.org jobs above with `dry_run=false`, and disable both Claude triggers in the same step, so one writer produces each run's rows.
 
 To roll back, set it to `false` and re-enable the Claude triggers. No data repair is needed: signals are append-only.
 
-## Rotating a Tapetide token
+## Rotating a key
 
-1. Create the new token at Tapetide's token settings page.
-2. Update the GitHub secret (`TAPETIDE_TOKEN`, `_2` or `_3`) and your local `.env`.
+1. Create the new key at the provider (MCapital or Google AI Studio).
+2. Update the host's environment variable (`MCAPITAL_API_KEY`, `MCAPITAL_API_KEY_2` or `GEMINI_API_KEY_n`) and your local `.env`.
 3. Run `python -m breakout_runner.cli check-config` to confirm each variable is set.
 
-## Recording a why-review
+## How entries are booked
 
-```bash
-python -m breakout_runner.cli review --signal-id 123 --json '{"why_grade":"B","why_text":"...","catalyst":"..."}'
-```
+A breakout on a completed week is graded from the company's recent NSE announcements and written final in the same run; nothing waits for a person. Grade A or B books at full size; C, D, ungraded or an unverified fundamental filter at half. A red flag that cites a filing makes it `NO_GO`. A booked entry is never replaced by a rerun.
 
-Grades A and B promote to `ENTRY`. C and D promote to `ENTRY_REDUCED` at half size. Only `why_grade`, `why_text`, `catalyst` and `events` are accepted; any other field, such as a volume multiple, is rejected. The entry window starts on the next session. Live writes must be on.
-
-Without a review, an entry is promoted at reduced size once the grace period (`why_gate.grace_hours`) has passed.
+Grading needs `GEMINI_API_KEY_1` to `_3`, each from a separate Google project. With no working key, entries book at half size and the run notes say why.
 
 ## Comparing with Claude
 
@@ -61,12 +106,11 @@ python -m breakout_runner.cli compare --rows out/rows-weekly_scan-2026-11-06.jso
 
 ## When something fails
 
-A failed or partial run shows in `runs.status` and `runs.summary` in the paper-pnl UI, and fails the GitHub job, so GitHub sends its failure email.
+A failed or partial run shows in `runs.status` and `runs.summary` in the paper-pnl UI, and has a `runner_audit` row with its status. The audit routine reads that row.
 
 | Summary says | What to do |
 |---|---|
 | `ledger mirror differs` | The YAML and the database `config` table disagree. Fix the YAML, or run `sync-ledger --confirm`, which rewrites paper history |
-| `All Tapetide tokens exhausted` | Quota resets at midnight IST. Add a token, or wait; the rerun is idempotent |
-| `failed re-verification` | Over 10% of a screen's names failed its own conditions on bars. That screen gives no `ENTRY` this run |
+| `Coverage ... below ...%` | Too few near-high names had bars read. No entry was booked. Check the NSE archive and MCapital, then rerun; the rerun is idempotent |
 | `stored close differs` | The stored bar and the fresh bar disagree, often after a split. Check the symbol |
 | `Add to universe.exclude_symbols` | A new InvIT or REIT appeared. Add it to the config |

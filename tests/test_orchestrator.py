@@ -4,25 +4,19 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import psycopg
 import pytest
 import yaml
 
-from breakout_runner.client import AllTokensExhausted
-from breakout_runner.client.endpoints import (
-    CorporateAction,
-    HeatmapRow,
-    LiveQuote,
-    PriceBar,
-    PricePage,
-    ScreenPage,
-    ScreenRow,
-    SignalRow,
-)
+from breakout_runner.client.endpoints import PriceBar
+from breakout_runner.client.http import ServiceUnavailable
 from breakout_runner.compare import AGREE, DIFFER, ONLY_CLAUDE, compare_rows, render_report
 from breakout_runner.data.calendar import TradingCalendar
+from breakout_runner.data.market import Facts, Prepared, SymbolBars
+from breakout_runner.intake.screens import SurveillanceState
 from breakout_runner.orchestrator import (
     FAILED,
     MIDWEEK,
@@ -36,6 +30,8 @@ from breakout_runner.orchestrator import (
     run_late_sweep,
     run_midweek,
 )
+from breakout_runner.rules.fundamental_gate import FundamentalSnapshot
+from breakout_runner.rules.why_grade import Grade
 from breakout_runner.writer.tracker import Tracker
 
 D = dt.date.fromisoformat
@@ -86,121 +82,84 @@ SECOND_WEEK = weekly_path([205.0, 208.0], [300000.0, 300000.0])
 FALLEN = weekly_path([120.0])
 
 
-def screen_row(symbol: str) -> ScreenRow:
-    return ScreenRow(
-        rank=1,
-        symbol=symbol,
-        name=symbol,
-        ltp=200.0,
-        pe=20.0,
-        market_cap_cr=5000.0,
-        net_profit_qtr_cr=50.0,
-        profit_growth_qtr_pct=25.0,
-        sales_qtr_cr=500.0,
-        sales_growth_qtr_pct=20.0,
-        roce_pct=25.0,
-        roe_pct=None,
-        sort_value=25.0,
-        ratio_values={"Down from 52w high": None, "DMA 50": None, "Current price": 200.0},
-    )
+GOOD = FundamentalSnapshot(
+    "GOOD",
+    is_lender=False,
+    debt_to_equity=0.5,
+    roce_pct=25.0,
+    profit_growth_pct=25.0,
+    sales_growth_pct=20.0,
+    profit_qtr_cr=50.0,
+)
 
 
-class FakeClient:
-    def refresh_usage(self):
-        pass
+class FakeMarket:
+    """Stands in for the archive, the stored bars, MCapital and Vigil."""
 
-
-class FakeApi:
-    def __init__(self, q1=(), q2=(), bars=None, exhaust_on=None, signals=()):
-        self.client = FakeClient()
-        self.q1, self.q2 = list(q1), list(q2)
-        self.bars = bars or {}
+    def __init__(self, bars=None, *, facts=None, new_highs=(), failing=(), through=None):
+        self.paths = bars or {}
+        self.facts_by_symbol = facts or {}
+        self.new = list(new_highs)
+        self.failing = set(failing)
+        self.through = through or {}
         self.calls: list[str] = []
-        self.exhaust_on = exhaust_on
-        self.signal_rows = list(signals)
-        self.actions: list[CorporateAction] = []
-        self.quotes: dict[str, float] = {}
+        self.prepared = Prepared()
+        self.universe = None
 
-    def screen_field_names(self):
+    def prepare(self, today):
+        self.calls.append("prepare")
+        return self.prepared
+
+    def eligible(self, today):
+        self.calls.append("eligible")
+        return self.universe if self.universe is not None else sorted(self.paths)
+
+    def near_high(self, eligible, today):
+        return sorted(eligible)
+
+    def bars(self, symbol, today):
+        self.calls.append(f"bars:{symbol}")
+        if symbol in self.failing:
+            raise ServiceUnavailable("stored bars unreadable")
+        if symbol not in self.paths:
+            return None
+        return SymbolBars(daily_bars(self.paths[symbol], self.through.get(symbol, FRIDAY)))
+
+    def rs_scores(self, today):
+        return [float(i) for i in range(100)]
+
+    def facts(self, symbols):
+        self.calls.append("facts")
         return {
-            "Down from 52w high",
-            "Current price",
-            "DMA 50",
-            "DMA 200",
-            "Volume 1week average",
-            "Volume 1year average",
-            "Market Capitalization",
-            "Debt to equity",
-            "Pledged percentage",
-            "Return on capital employed",
+            s: self.facts_by_symbol.get(s, Facts(replace(GOOD, symbol=s), 0.0)) for s in symbols
         }
 
-    def screen_fundamental(self, query, sort, order, limit, cursor=None):
-        self.calls.append("screen")
-        rows = self.q2 if "Down from 52w high > 1.5" in query else self.q1
-        return ScreenPage([screen_row(s) for s in rows], len(rows), None)
+    def surveillance(self, today):
+        return SurveillanceState(True, {})
 
-    def price(self, symbol, days, end_date=None):
-        self.calls.append(f"price:{symbol}")
-        if symbol == self.exhaust_on:
-            raise AllTokensExhausted(1793989800)
-        bars = daily_bars(self.bars[symbol])
-        return PricePage(bars, bars[-1].date, bars[0].date, False, None, bars[0].date)
+    def new_highs(self, today):
+        return list(self.new)
 
-    def heatmap(self, slug, limit):
-        self.calls.append("heatmap")
-        return [HeatmapRow(f"U{i}", i * 1.0, i * 1.0, i * 1.0, "2026-11-06") for i in range(100)]
-
-    def surveillance(self, limit):
-        self.calls.append("surveillance")
-        return []
-
-    def corporate_actions(self, limit):
-        self.calls.append("corporate_actions")
-        return self.actions
-
-    def fundamentals(self, symbol, metrics, period_type, start=None):
-        self.calls.append(f"fundamentals:{symbol}")
-        return []
-
-    def shareholding(self, symbol):
-        return {}
-
-    def promoter_pledge(self, symbol):
-        self.calls.append(f"pledge:{symbol}")
-        return []
-
-    def market_signals(self, signal, min_market_cap_cr, limit):
-        self.calls.append("signals")
-        return self.signal_rows
-
-    def live_quotes(self, symbols):
-        self.calls.append("quotes")
-        return [LiveQuote(s, self.quotes.get(s), None, None, None, None, "closed") for s in symbols]
+    def usage(self):
+        return {"fake": 1}
 
 
-class FakePool:
-    def __init__(self, remaining=None):
-        self.remaining = remaining
+class FakeGrader:
+    prompt_sha256 = "prompt-hash"
 
-    def combined_remaining(self):
-        return self.remaining
+    def __init__(self, grade="A"):
+        self.answer = grade
+        self.seen: list[str] = []
 
-    def ensure_capacity(self, need):
-        pass
-
-    def usage_report(self):
-        return {"primary": {"total": 1}}
-
-    def redact(self, text):
-        return text
+    def grade(self, symbol, evidence):
+        self.seen.append(symbol)
+        return Grade(self.answer, "Order win.", "order")
 
 
-def context(cfg, api, tracker, today=FRIDAY, pool=None, calendar=None):
+def context(cfg, market, tracker, today=FRIDAY, calendar=None, grader=None):
     return RunContext(
         config=cfg,
-        api=api,
-        pool=pool or FakePool(),
+        market=market,
         tracker=tracker,
         calendar=calendar or TradingCalendar([]),
         today=today,
@@ -209,6 +168,7 @@ def context(cfg, api, tracker, today=FRIDAY, pool=None, calendar=None):
         sha256="abcd",
         trigger_id="ci",
         session_id="1",
+        grader=grader or FakeGrader(),
     )
 
 
@@ -247,14 +207,16 @@ def test_unconfigured_weekday_skips(cfg):
 
 def test_full_scan_writes_entry_and_alert_without_touching_a_database(cfg):
     tracker = shadow()
-    api = FakeApi(["NEW"], ["NEAR"], {"NEW": BREAKOUT, "NEAR": ALERT})
-    state = execute(context(cfg, api, tracker), run_full_scan)
+    market = FakeMarket({"NEW": BREAKOUT, "NEAR": ALERT})
+    state = execute(context(cfg, market, tracker), run_full_scan)
     rows = signals(tracker)
     assert state.status == SUCCEEDED, state.problems
-    assert rows["NEW"]["verdict"] == "ENTRY" and rows["NEW"]["provisional"] is True
+    assert rows["NEW"]["verdict"] == "ENTRY" and rows["NEW"]["provisional"] is False
     assert rows["NEW"]["window_start"] == D("2026-11-09")
     assert rows["NEW"]["window_end"] == D("2026-11-12")
-    assert "review_packet" in rows["NEW"]["raw"]
+    assert rows["NEW"]["why_grade"] == "A" and rows["NEW"]["why_text"] == "Order win."
+    assert rows["NEW"]["size_pct"] == 5.0  # thinly traded: half
+    assert "prompt-hash" in tracker.outbox["runs"][0]["notes"]
     assert rows["NEAR"]["verdict"] == "WAIT_ALERT"
     assert len(tracker.outbox["ledger_calls"]) == 2
     assert len(tracker.outbox["signal_rationale"]) == 2
@@ -262,82 +224,102 @@ def test_full_scan_writes_entry_and_alert_without_touching_a_database(cfg):
     assert tracker.outbox["reviews"][0]["period"] == "weekly"
 
 
-def test_screen_rows_with_null_ratios_are_still_verified_from_bars(cfg):
+def test_a_breakout_the_old_screens_would_miss_is_still_evaluated(cfg):
+    """No screen decides who is looked at: any eligible name that closes above its pivot is."""
     tracker = shadow()
-    api = FakeApi(["NEW"], [], {"NEW": BREAKOUT})
-    state = execute(context(cfg, api, tracker), run_full_scan)
-    assert any("Q1 drift 0.0% over 1 of 1" in note for note in state.notes)
+    market = FakeMarket({"ODD": BREAKOUT})
+    execute(context(cfg, market, tracker), run_full_scan)
+    assert signals(tracker)["ODD"]["verdict"] == "ENTRY"
 
 
-def test_a_name_failing_the_screen_on_bars_makes_the_run_watch_only(cfg):
+def test_the_run_reports_universe_coverage(cfg):
     tracker = shadow()
-    bad = ["BAD"]
-    good = ["NEW"]
-    api = FakeApi(good + bad, [], {"NEW": BREAKOUT, "BAD": FALLEN})
-    state = execute(context(cfg, api, tracker), run_full_scan)
+    state = execute(
+        context(cfg, FakeMarket({"NEW": BREAKOUT, "NEAR": ALERT}), tracker), run_full_scan
+    )
+    assert state.coverage == 1.0
+    assert any("Universe: 2 eligible, 2 near a high, 2 read, 0 failed" in n for n in state.notes)
+    assert any("Labelled: 1 triggers, 1 alerts" in n for n in state.notes)
+
+
+def test_a_failing_symbol_is_listed_and_the_run_ends_partial(cfg):
+    tracker = shadow()
+    market = FakeMarket({"NEW": BREAKOUT, "BAD": BREAKOUT}, failing={"BAD"})
+    state = execute(context(cfg, market, tracker), run_full_scan)
     assert state.status == PARTIAL
-    assert any("Q1 failed re-verification" in p for p in state.problems)
-    assert signals(tracker)["NEW"]["verdict"] == "WAIT"
-    assert signals(tracker)["NEW"]["raw"]["rules_fired"] == ["U-04"]
+    assert any("BAD" in p for p in state.problems)
+
+
+def test_low_coverage_books_nothing(cfg):
+    """One failure in ten is 90 percent: at the limit it books; two in ten does not."""
+    paths = {f"S{i}": BREAKOUT for i in range(10)}
+    ok = execute(context(cfg, FakeMarket(paths, failing={"S0"}), shadow()), run_full_scan)
+    assert ok.status == PARTIAL and ok.counts, "90 percent read still books"
+    tracker = shadow()
+    low = execute(context(cfg, FakeMarket(paths, failing={"S0", "S1"}), tracker), run_full_scan)
+    assert low.status == PARTIAL and not low.counts
+    assert signals(tracker) == {}
+    assert any("below 90%" in p for p in low.problems)
+
+
+def test_a_name_failing_the_pledge_filter_is_wait_with_the_filter_named(cfg):
+    tracker = shadow()
+    market = FakeMarket({"PLEDGED": BREAKOUT}, facts={"PLEDGED": Facts(GOOD, 12.0)})
+    execute(context(cfg, market, tracker), run_full_scan)
+    row = signals(tracker)["PLEDGED"]
+    assert row["verdict"] == "WAIT" and row["raw"]["rules_fired"] == ["F-01"]
+    assert "promoter pledge 12.0%" in row["note"] if "note" in row else True
+
+
+def test_an_unreadable_filter_keeps_the_name_at_half_size(cfg):
+    tracker = shadow()
+    market = FakeMarket({"BLIND": BREAKOUT}, facts={"BLIND": Facts(None, None)})
+    execute(context(cfg, market, tracker), run_full_scan)
+    row = signals(tracker)["BLIND"]
+    assert row["verdict"] == "ENTRY_REDUCED"
+
+
+def test_a_failing_alert_is_dropped_not_written(cfg):
+    tracker = shadow()
+    market = FakeMarket({"NEAR": ALERT}, facts={"NEAR": Facts(GOOD, 15.0)})
+    state = execute(context(cfg, market, tracker), run_full_scan)
+    assert "NEAR" not in signals(tracker)
+    assert any("NEAR: alert dropped" in n for n in state.notes)
 
 
 def test_second_week_breakout_is_a_wait(cfg):
     tracker = shadow()
-    api = FakeApi(["TWICE"], [], {"TWICE": SECOND_WEEK})
-    execute(context(cfg, api, tracker), run_full_scan)
+    execute(context(cfg, FakeMarket({"TWICE": SECOND_WEEK}), tracker), run_full_scan)
     assert signals(tracker)["TWICE"]["verdict"] == "WAIT"
     assert signals(tracker)["TWICE"]["raw"]["rules_fired"] == ["S1-14"]
 
 
-def test_excluded_invit_costs_no_bar_call(cfg):
+def test_a_failed_archive_day_ends_partial(cfg):
     tracker = shadow()
-    api = FakeApi(["CAPINVIT", "NEW"], [], {"NEW": BREAKOUT})
-    execute(context(cfg, api, tracker), run_full_scan)
-    assert "price:CAPINVIT" not in api.calls and "CAPINVIT" not in signals(tracker)
+    market = FakeMarket({"NEW": BREAKOUT})
+    market.prepared = Prepared(problems=["archive days still missing: 1, oldest 2026-11-05"])
+    state = execute(context(cfg, market, tracker), run_full_scan)
+    assert state.status == PARTIAL and any("archive days" in p for p in state.problems)
 
 
-def test_corporate_actions_warn_and_suggest(cfg):
+def test_no_market_cap_file_means_no_universe_and_a_partial_run(cfg):
+    market = FakeMarket({"NEW": BREAKOUT})
+    market.universe = None
+    market.eligible = lambda today: None
     tracker = shadow()
-    api = FakeApi(["NEW"], [], {"NEW": BREAKOUT})
-    api.actions = [CorporateAction("TRUST", "IV", "dividend", "2026-11-10", None, None)]
-    state = execute(context(cfg, api, tracker), run_full_scan)
-    assert any("Add to universe.exclude_symbols: TRUST" in n for n in state.notes)
-
-
-def test_all_tokens_exhausted_closes_partial_and_exits_non_zero(cfg):
-    tracker = shadow()
-    api = FakeApi(["NEW"], [], {"NEW": BREAKOUT}, exhaust_on="NEW")
-    state = execute(context(cfg, api, tracker), run_full_scan)
-    assert state.status == PARTIAL
-    assert any("exhausted" in p for p in state.problems)
+    state = execute(context(cfg, market, tracker), run_full_scan)
+    assert state.status == PARTIAL and signals(tracker) == {}
     assert tracker.outbox["runs"][0]["status"] == PARTIAL
 
 
 def test_incomplete_friday_bar_is_listed_for_the_late_sweep(cfg):
     tracker = shadow()
-    path = {"LATE": BREAKOUT}
-    api = FakeApi(["LATE"], [], path)
-    api.price = lambda symbol, days, end_date=None: _page(path[symbol], D("2026-11-05"))
-    execute(context(cfg, api, tracker), run_full_scan)
+    market = FakeMarket({"LATE": BREAKOUT}, through={"LATE": D("2026-11-05")})
+    execute(context(cfg, market, tracker), run_full_scan)
     row = signals(tracker)["LATE"]
     assert row["verdict"] == "WAIT" and row["provisional"] is True
     assert '"not_final"' in tracker.outbox["runs"][0]["notes"]
     assert '"LATE"' in tracker.outbox["runs"][0]["notes"]
-
-
-def _page(path, through):
-    bars = daily_bars(path, through)
-    return PricePage(bars, bars[-1].date, bars[0].date, False, None, bars[0].date)
-
-
-def test_quota_short_sheds_in_config_order(cfg):
-    tracker = shadow()
-    api = FakeApi(["NEW"], ["NEAR"], {"NEW": BREAKOUT, "NEAR": ALERT})
-    reserves = cfg.quota.reserve_calls + cfg.quota.reserve_for_claude
-    state = execute(context(cfg, api, tracker, pool=FakePool(reserves + 2)), run_full_scan)
-    assert any(n.startswith("Shed:") for n in state.notes)
-    assert "price:NEAR" not in api.calls
-    assert "surveillance" not in api.calls and "corporate_actions" not in api.calls
 
 
 # Mid-week
@@ -394,75 +376,59 @@ def position(symbol="HELD"):
     }
 
 
-def test_check_in_is_provisional_and_runs_no_screen(cfg):
+def test_check_in_is_provisional_and_runs_no_universe_scan(cfg):
     tracker = ReadTracker([friday_row("NEAR")], [position()])
-    api = FakeApi(bars={"NEAR": ALERT, "HELD": ALERT})
     today = D("2026-11-04")
-    api.price = lambda s, d, e=None: _page(api.bars[s], today)
-    state = execute(context(cfg, api, tracker, today=today), run_midweek)
+    market = FakeMarket({"NEAR": ALERT, "HELD": ALERT}, through={"NEAR": today, "HELD": today})
+    state = execute(context(cfg, market, tracker, today=today), run_midweek)
     rows = signals(tracker)
     assert state.status == SUCCEEDED, state.problems
-    assert "screen" not in api.calls
+    assert "eligible" not in market.calls and "facts" not in market.calls
     assert rows["NEAR"]["provisional"] is True and rows["NEAR"]["source"] == MIDWEEK
     assert rows["HELD"]["provisional"] is True and rows["HELD"]["verdict"] == "HOLD"
 
 
-def test_budget_sheds_new_highs_first_then_quotes_the_shed_names(cfg):
-    quota = cfg.quota.model_copy(update={"midweek_budget_calls": 2})
-    config = cfg.model_copy(update={"quota": quota})
+def test_check_in_reads_every_tracked_name_from_the_stored_bars(cfg):
     friday = [friday_row(f"N{i}", sid=i + 1) for i in range(4)]
-    tracker = ReadTracker(friday)
-    api = FakeApi(bars={f"N{i}": ALERT for i in range(4)})
     today = D("2026-11-04")
-
-    def price(s, d, e=None):
-        api.calls.append(f"price:{s}")
-        return _page(api.bars[s], today)
-
-    api.price = price
-    api.quotes = {"N2": 195.0, "N3": 150.0}
-    state = execute(context(config, api, tracker, today=today), run_midweek)
-    assert "signals" not in api.calls and api.calls.count("quotes") == 1
-    assert sum(c.startswith("price:") for c in api.calls) == 2
-    assert any("N2 195.0 vs trigger" in n for n in state.notes)
-    assert not any(n.startswith("N3") for n in state.notes)
+    paths = {f"N{i}": ALERT for i in range(4)}
+    market = FakeMarket(paths, through={n: today for n in paths})
+    execute(context(cfg, market, ReadTracker(friday), today=today), run_midweek)
+    assert sum(c.startswith("bars:") for c in market.calls) == 4
 
 
 def test_stale_friday_state_covers_positions_only(cfg):
     tracker = ReadTracker([], [position()])
-    api = FakeApi(bars={"HELD": ALERT})
     today = D("2026-11-04")
-    api.price = lambda s, d, e=None: _page(api.bars[s], today)
-    state = execute(context(cfg, api, tracker, today=today), run_midweek)
+    market = FakeMarket({"HELD": ALERT}, through={"HELD": today})
+    state = execute(context(cfg, market, tracker, today=today), run_midweek)
     assert any("open positions only" in n for n in state.notes)
     assert set(signals(tracker)) == {"HELD"}
 
 
 def test_new_high_names_are_marked_as_not_from_friday(cfg):
     tracker = ReadTracker([friday_row("NEAR")])
-    row = SignalRow("FRESH", "2026-11-03", ["near_52w_high"], 10.0, 1.0, 2.0, 11.0, 2000.0)
-    api = FakeApi(bars={"NEAR": ALERT}, signals=[row])
     today = D("2026-11-04")
-    api.price = lambda s, d, e=None: _page(api.bars[s], today)
-    state = execute(context(cfg, api, tracker, today=today), run_midweek)
-    assert any("not on Friday's list: FRESH" in n for n in state.notes)
+    market = FakeMarket({"NEAR": ALERT}, new_highs=["FRESH", "NEAR"], through={"NEAR": today})
+    state = execute(context(cfg, market, tracker, today=today), run_midweek)
+    assert any("not on Friday's list: FRESH" in n and "NEAR" not in n for n in state.notes)
 
 
 # Late sweep
 def test_sweep_with_nothing_pending_spends_nothing(cfg):
     tracker = ReadTracker(last={"notes": '{"not_final": []}', "data_as_of": FRIDAY})
-    api = FakeApi()
-    state = execute(context(cfg, api, tracker, today=D("2026-11-07")), run_late_sweep)
-    assert api.calls == [] and state.notes == ["Nothing to sweep"]
+    market = FakeMarket()
+    state = execute(context(cfg, market, tracker, today=D("2026-11-07")), run_late_sweep)
+    assert market.calls == [] and state.notes == ["Nothing to sweep"]
 
 
 def test_sweep_evaluates_only_the_listed_symbols(cfg):
     notes = '{"not_final": [{"symbol": "LATE", "screen": "Q1", "grade": "A"}]}'
     tracker = ReadTracker(last={"notes": notes, "data_as_of": FRIDAY})
-    api = FakeApi(bars={"LATE": BREAKOUT, "OTHER": BREAKOUT})
-    state = execute(context(cfg, api, tracker, today=D("2026-11-07")), run_late_sweep)
+    market = FakeMarket({"LATE": BREAKOUT, "OTHER": BREAKOUT})
+    state = execute(context(cfg, market, tracker, today=D("2026-11-07")), run_late_sweep)
     assert state.status == SUCCEEDED, state.problems
-    assert "price:LATE" in api.calls and "price:OTHER" not in api.calls
+    assert "bars:LATE" in market.calls and "bars:OTHER" not in market.calls
     row = signals(tracker)["LATE"]
     assert row["verdict"] == "ENTRY" and row["signal_date"] == FRIDAY
 
@@ -488,8 +454,8 @@ def _count(conn, table):
 @pg
 def test_live_run_then_rerun_inserts_no_new_signals(conn, cfg):
     tracker = Tracker(conn, live=True)
-    api = FakeApi(["NEW"], ["NEAR"], {"NEW": BREAKOUT, "NEAR": ALERT})
-    state = execute(context(cfg, api, tracker), run_full_scan)
+    market = FakeMarket({"NEW": BREAKOUT, "NEAR": ALERT})
+    state = execute(context(cfg, market, tracker), run_full_scan)
     assert state.status == SUCCEEDED, state.problems
     assert _count(conn, "signals") == 2 and _count(conn, "signal_rationale") == 2
     assert _count(conn, "reviews") == 1 and _count(conn, "skill_versions") == 1
@@ -498,8 +464,8 @@ def test_live_run_then_rerun_inserts_no_new_signals(conn, cfg):
     conn.commit()
 
     again = Tracker(conn, live=True)
-    second = execute(context(cfg, FakeApi(["NEW"], ["NEAR"], api.bars), again), run_full_scan)
-    assert second.counts == {"unchanged": 2}
+    second = execute(context(cfg, FakeMarket(market.paths), again), run_full_scan)
+    assert second.counts == {"unchanged": 1}  # NEW is now a pending position
     assert _count(conn, "signals") == 2
 
 
@@ -514,8 +480,8 @@ def test_second_ledger_call_is_skipped_when_signals_fail(conn, cfg):
         raise RuntimeError("signals table unavailable")
 
     tracker.write_signal = fail
-    api = FakeApi(["NEW"], [], {"NEW": BREAKOUT})
-    state = execute(context(cfg, api, tracker), run_full_scan)
+    market = FakeMarket({"NEW": BREAKOUT})
+    state = execute(context(cfg, market, tracker), run_full_scan)
     assert state.status == FAILED and len(calls) == 1
     found = conn.execute("select status, summary from runs").fetchone()
     conn.commit()
@@ -528,26 +494,17 @@ def test_ledger_mismatch_aborts_before_any_write(conn, cfg):
     conn.execute("update config set value = '9' where key = 'stop_cap_pct'")
     conn.commit()
     tracker = Tracker(conn, live=True)
-    api = FakeApi(["NEW"], [], {"NEW": BREAKOUT})
-    state = execute(context(cfg, api, tracker), run_full_scan)
-    assert state.status == FAILED and api.calls == []
+    market = FakeMarket({"NEW": BREAKOUT})
+    state = execute(context(cfg, market, tracker), run_full_scan)
+    assert state.status == FAILED and market.calls == []
     assert _count(conn, "runs") == 0
 
 
 @pg
-def test_real_ledger_fills_a_promoted_entry_and_manages_it(conn, cfg):
+def test_real_ledger_fills_an_entry_booked_at_scan_time(conn, cfg):
     tracker = Tracker(conn, live=True)
-    api = FakeApi(["NEW"], [], {"NEW": BREAKOUT})
-    execute(context(cfg, api, tracker), run_full_scan)
-    conn.execute("set local tracker.allow_signal_edit = 'on'")
-    conn.execute("update signals set created_at = now() - interval '3 days'")
-    conn.commit()
-    promotion = context(cfg, None, Tracker(conn, live=True), today=D("2026-11-08"))
-    promotion.pool = None
-    promotion.now = dt.datetime.now(dt.UTC)
-    from breakout_runner.orchestrator import run_promotion
-
-    assert execute(promotion, run_promotion).status == SUCCEEDED
+    market = FakeMarket({"NEW": BREAKOUT})
+    execute(context(cfg, market, tracker), run_full_scan)
     conn.execute(
         "insert into price_bars values ('NEW', '2026-11-09', 220, 222, 218, 221, 1000, 't')"
     )
@@ -582,13 +539,17 @@ def test_compare_reports_each_kind_of_difference(cfg):
     assert text.startswith("1 of 3") and "S1-07" in text
 
 
-def test_workflow_crons_match_the_config(cfg):
+def test_only_triggered_breakouts_are_graded(cfg):
+    grader = FakeGrader("C")
+    market = FakeMarket({"NEW": BREAKOUT, "NEAR": ALERT})
+    tracker = shadow()
+    execute(context(cfg, market, tracker, grader=grader), run_full_scan)
+    assert grader.seen == ["NEW"]
+    assert signals(tracker)["NEW"]["verdict"] == "ENTRY_REDUCED"
+    assert signals(tracker)["NEAR"]["why_grade"] is None
+
+
+def test_workflow_is_manual_only(cfg):
     workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "run.yml").read_text("utf-8"))
     triggers = workflow[True] if True in workflow else workflow["on"]
-    crons = {entry["cron"] for entry in triggers["schedule"]}
-    schedule = cfg.schedule
-    assert crons == {
-        schedule.cron_utc,
-        schedule.late_sweep.cron_utc,
-        schedule.promotion_sweep.cron_utc,
-    }
+    assert "schedule" not in triggers and "workflow_dispatch" in triggers

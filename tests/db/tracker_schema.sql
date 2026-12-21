@@ -546,3 +546,13 @@ insert into config(key, value, strategy) values
   ('trim_multiple', '1.25', 'breakout'),
   ('cost_roundtrip_pct_liquid', '0.5', 'shared'),
   ('cost_roundtrip_pct_thin', '1.5', 'shared');
+
+-- Stand-in, not the live body: rebuilds one position per Orange BUY_ZONE signal, which is enough
+-- to show that the runner restores the Orange book after process_ledger has emptied the tables.
+create function process_ledger_orange(p_through date) returns jsonb language plpgsql as $function$
+begin
+  delete from positions where strategy = 'orange';
+  insert into positions(signal_id, symbol, planned_size_pct, cost_pct)
+  select id, symbol, 5, 0.5 from signals where strategy = 'orange' and verdict = 'BUY_ZONE';
+  return jsonb_build_object('strategy', 'orange', 'through', p_through);
+end $function$;

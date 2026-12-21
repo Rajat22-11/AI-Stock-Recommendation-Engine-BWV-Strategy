@@ -8,14 +8,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..config.models import Config
-from ..data.bars import OK, RAW_MISSING
+from ..data.bars import OK
 from ..indicators.rs import AVAILABLE, RsResult
 from ..indicators.weekly import LOOSE, NOT_A_BASE, TIGHT, Metrics
 from .types import STOP_BASIS_CAP, Decision, SetupKind, Verdict
+from .why_grade import Grade
 
 NO_BASE = "no_base"
 LEVELS = ("low", "medium", "high")
 THIN = "thin"
+FULL_SIZE_GRADES = ("A", "B")
+WEAK_FUNDAMENTAL_GRADE = "C"  # ROCE or growth under the B bar: half size, as Claude sized it
 STOP_WARNING = "Stop is a decision level, not a guaranteed exit."
 
 
@@ -41,6 +44,9 @@ class EntryInputs:
     screen: str = ""
     priority_rank: int | None = None
     screen_trusted: bool = True
+    why: Grade | None = None  # graded only for a completed, triggered breakout
+    unverified: tuple[str, ...] = ()  # fundamental filters that could not be read
+    failed_filters: tuple[str, ...] = ()  # fundamental filters the name failed
 
 
 def classify_setup(m: Metrics, config: Config) -> str:
@@ -137,18 +143,32 @@ def conviction_of(i: EntryInputs, setup: str, config: Config) -> dict[str, Any]:
     }
 
 
+def reduced_reasons(i: EntryInputs) -> list[str]:
+    """Why an entry is booked as ENTRY_REDUCED."""
+    grade = i.why.grade if i.why else None
+    reasons = []
+    if grade is None:
+        reasons.append("why ungraded")
+    elif grade not in FULL_SIZE_GRADES:
+        reasons.append(f"why grade {grade}")
+    if i.grade == WEAK_FUNDAMENTAL_GRADE:
+        reasons.append(f"fundamental grade {i.grade}")
+    reasons.extend(f"{name} unverified" for name in i.unverified)
+    return reasons
+
+
 def size_of(i: EntryInputs, level: str, config: Config) -> tuple[float, list[str]]:
-    """S1-06, S1-08: cap times every multiplier that applies."""
+    """S1-06, S1-08: the cap times conviction, halved once however many reasons apply."""
     ledger = config.ledger_mirror
     multiple = getattr(config.conviction.size_multiplier, level)
-    reasons = []
+    reasons = reduced_reasons(i)
     atr_cfg = config.risk.atr_filter_daily_pct
     if i.atr_pct is not None and atr_cfg.normal_max < i.atr_pct <= atr_cfg.half_size_max:
-        multiple *= ledger.reduced_size_multiple
         reasons.append("ATR half size")
     if i.liquidity_tier == THIN or i.circuit_suspect:
-        multiple *= ledger.reduced_size_multiple
         reasons.append("thin or circuit-suspect half size")
+    if reasons:
+        multiple *= ledger.reduced_size_multiple
     return ledger.position_cap_pct * multiple, reasons
 
 
@@ -159,8 +179,6 @@ def data_gaps_of(i: EntryInputs, signals: dict[str, bool | None]) -> list[str]:
         gaps.append("rs: unavailable")
     if i.surveillance is None:
         gaps.append("surveillance: unknown")
-    if RAW_MISSING in i.flags:
-        gaps.append("raw_close: missing in baseline")
     if i.atr_pct is None:
         gaps.append("atr: unavailable")
     elif i.atr_from_weekly:
@@ -213,6 +231,15 @@ def _measures(i: EntryInputs, fmt: _Fmt) -> dict[str, Any]:
         "grade": i.grade,
         "screen": i.screen,
         "surveillance": list(i.surveillance) if i.surveillance is not None else None,
+        "why": {
+            "grade": i.why.grade,
+            "model": i.why.model,
+            "evidence_ids": list(i.why.evidence_ids),
+            "red_flags": [{"type": f.type, "source": f.source} for f in i.why.red_flags],
+            "notes": list(i.why.notes),
+        }
+        if i.why
+        else None,
     }
 
 
@@ -256,7 +283,7 @@ def _rationale(i: EntryInputs, alternative: str, gaps: list[str], stop_pct: floa
             f"{i.symbol} closed {f.s(m.close)} against pivot {f.s(m.pivot)} on "
             f"{f.s(m.vol_mult)}x median volume, {f.s(m.dist_sma_pct)}% above the 13-week SMA."
         ),
-        "catalyst": "unverified",
+        "catalyst": (i.why.catalyst if i.why else None) or "unverified",
         "risks": f"A breakout can fail with all conditions met; the {stop_pct:g}% stop is the cap.",
         "invalidation": f"A weekly close back below pivot {f.s(m.pivot)} warns of failure.",
         "alternatives": alternative,
@@ -273,6 +300,8 @@ def evaluate_entry(i: EntryInputs, config: Config) -> Decision | None:
     conviction = conviction_of(i, setup, config)
     gaps = data_gaps_of(i, conviction["signals"])
     base = _base_columns(i, setup, fmt)
+    if i.why and i.why.grade:
+        base |= {"why_grade": i.why.grade, "why_text": i.why.reason}
     atr_cfg = config.risk.atr_filter_daily_pct
 
     def raw(rules: list[str], **extra: Any) -> dict[str, Any]:
@@ -294,9 +323,8 @@ def evaluate_entry(i: EntryInputs, config: Config) -> Decision | None:
             **(base | cols),
         )
 
-    raw_blocked = RAW_MISSING in i.flags and not config.data.allow_raw_missing_trigger
-    if i.quality != OK or raw_blocked or m.vol_mult is None:
-        reason = i.quality if i.quality != OK else ("raw_missing" if raw_blocked else "no volume")
+    if i.quality != OK or m.vol_mult is None:
+        reason = i.quality if i.quality != OK else "no volume"
         return decision(Verdict.WAIT, False, f"Data not usable: {reason}.", ["D-09"])
 
     if i.atr_pct is not None and i.atr_pct > atr_cfg.half_size_max:
@@ -307,6 +335,13 @@ def evaluate_entry(i: EntryInputs, config: Config) -> Decision | None:
 
     if setup == NO_BASE and not triggered:
         return decision(Verdict.NO_GO, False, "No real base and no trigger.", ["S1-01"])
+
+    if setup == NO_BASE:
+        note = (
+            f"Close {fmt.s(m.close)} is above pivot {fmt.s(m.pivot)} on {fmt.s(m.vol_mult)}x, "
+            "but there is no deep base and it does not qualify as a flag: no entry."
+        )
+        return decision(Verdict.NO_GO, False, note, ["S1-01"])
 
     if (
         config.setup.block_second_week_breakout
@@ -320,9 +355,25 @@ def evaluate_entry(i: EntryInputs, config: Config) -> Decision | None:
         )
         return decision(Verdict.WAIT, not i.bar_complete, note, ["S1-14"])
 
+    cap = config.screens.post_filters.max_close_to_sma13_trigger
+    if triggered and setup != NO_BASE and m.sma13 and m.close > cap * m.sma13:
+        note = (
+            f"Breakout above pivot {fmt.s(m.pivot)}, but close {fmt.s(m.close)} is "
+            f"{fmt.s(m.close / m.sma13)}x the 13-week SMA (limit {fmt.s(cap)}x): extended, wait."
+        )
+        return decision(Verdict.WAIT, False, note, ["U-06"])
+
+    if triggered and setup != NO_BASE and i.failed_filters:
+        note = f"Breakout, but it fails the fundamental filter: {', '.join(i.failed_filters)}."
+        return decision(Verdict.WAIT, False, note, ["F-01"])
+
     if triggered and setup != NO_BASE and not i.screen_trusted:
         note = "Screen failed re-verification, so this run is watch-only: no ENTRY from it."
         return decision(Verdict.WAIT, False, note, ["U-04"])
+
+    if triggered and setup != NO_BASE and i.why and i.why.red_flags:
+        named = "; ".join(f"{f.type}: {f.source}" for f in i.why.red_flags)
+        return decision(Verdict.NO_GO, False, f"Red flag in filings. {named}", ["L-06"])
 
     if triggered and setup != NO_BASE:
         return _entry_decision(i, setup, conviction, gaps, base, raw, fmt, config)
@@ -379,11 +430,14 @@ def _entry_decision(i, setup, conviction, gaps, base, raw, fmt, config) -> Decis
         f"Close {fmt.s(m.close)} above pivot {fmt.s(m.pivot)} on {fmt.s(m.vol_mult)}x. "
         f"Conviction {conviction['level']}. {plan}"
     )
+    reduced = reduced_reasons(i)
+    if reduced:
+        notes = f"{notes} Reduced: {', '.join(reduced)}."
     if i.liquidity_tier == THIN or i.circuit_suspect:
         notes = f"{notes} {STOP_WARNING}"
     return Decision(
-        verdict=Verdict.ENTRY,
-        provisional=True,  # the ledger waits for a non-provisional successor (why-review)
+        verdict=Verdict.ENTRY_REDUCED if reduced else Verdict.ENTRY,
+        provisional=False,  # triggered means a completed week, so it books
         notes=notes,
         raw=raw(["S1-03", "S1-08"], size_reasons=size_reasons, plan=plan),
         entry_low=entry_low,
