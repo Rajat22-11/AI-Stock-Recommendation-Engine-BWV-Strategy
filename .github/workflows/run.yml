@@ -1,6 +1,12 @@
 name: run
 
 on:
+  # 20:17 IST, Monday to Saturday (14:47 UTC). GitHub starts scheduled runs late, often by 10 to
+  # 40 minutes and more near the top of an hour, so the minute is off the hour and the audit
+  # routine reads the result about two hours later. The runner picks its own mode for the day
+  # (Friday weekly scan, Tuesday mid-week check-in, Saturday sweep) and does nothing on other days.
+  schedule:
+    - cron: "47 14 * * 1-6"
   workflow_dispatch:
     inputs:
       mode:
@@ -43,10 +49,22 @@ jobs:
           restore-keys: calendar-
       - name: Run
         env:
-          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          EVENT: ${{ github.event_name }}
+          # A scheduled run has no inputs, so it is a dry run unless the repository variable
+          # LIVE_WRITES is set to "true" (the go-live switch, set by the owner only). A manual run
+          # is a dry run unless its dry_run box is unticked.
+          LIVE_VARIABLE: ${{ vars.LIVE_WRITES }}
+          DRY_INPUT: ${{ inputs.dry_run }}
           MODE: ${{ inputs.mode }}
           TODAY: ${{ inputs.today }}
-        run: python -m breakout_runner.cli run --mode "$MODE" $DRY_RUN ${TODAY:+--today "$TODAY"}
+        run: |
+          dry="--dry-run"
+          if [ "$EVENT" = schedule ]; then
+            [ "$LIVE_VARIABLE" = true ] && dry=""
+          else
+            [ "$DRY_INPUT" = false ] && dry=""
+          fi
+          python -m breakout_runner.cli run --mode "${MODE:-auto}" $dry ${TODAY:+--today "$TODAY"}
       - name: Upload the would-be rows
         if: always()
         uses: actions/upload-artifact@v4

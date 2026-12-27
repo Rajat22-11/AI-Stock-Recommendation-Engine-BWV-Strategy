@@ -1,6 +1,17 @@
 # Operating the runner
 
-## Architecture
+## Where it runs now: GitHub Actions
+
+NSE's archive answers HTTP 403 to Render's IP addresses (a test run on Render failed on every archive download) but answers GitHub-hosted runners normally, so the scan runs as the `run` workflow in GitHub Actions. The Render service below stays as an optional manual trigger and is not used by the schedule.
+
+- **Schedule:** `47 14 * * 1-6` UTC, 20:17 IST Monday to Saturday. GitHub starts scheduled runs late, so allow up to an hour; the Claude audit routine reads the result about two hours after the scheduled time. The runner picks the mode for the day and does nothing on days without one.
+- **Dry by default:** a scheduled run is a dry run. It writes only `universe_bars` and `runner_audit`. To go live, set the repository variable `LIVE_WRITES` to `true` and set `shadow.live_writes` to true in the config; both are required.
+- **Manual run:** Actions, `run`, Run workflow. The dry-run box is ticked by default.
+- **Result:** every run writes a `runner_audit` row whose `run_ref` is the GitHub run id, and uploads the would-be rows as the `rows` artifact.
+- **Secrets** (Settings, Secrets and variables, Actions): `MCAPITAL_API_KEY`, `MCAPITAL_API_KEY_2`, `GEMINI_API_KEY_1`, `GEMINI_API_KEY_2`, optionally `GEMINI_API_KEY_3`, and `SUPABASE_POOLER_URL` (or `SUPABASE_DB_URL`).
+- GitHub pauses scheduled workflows in a repository with no activity for 60 days; re-enable the workflow if that happens.
+
+## Architecture of the Render service
 
 ```
 cron-job.org / Claude audit routine  --POST /run-->  Render free web service  --> Supabase

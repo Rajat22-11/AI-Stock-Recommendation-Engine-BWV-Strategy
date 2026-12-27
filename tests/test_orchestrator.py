@@ -302,14 +302,14 @@ def test_a_failed_archive_day_ends_partial(cfg):
     assert state.status == PARTIAL and any("archive days" in p for p in state.problems)
 
 
-def test_no_market_cap_file_means_no_universe_and_a_partial_run(cfg):
+def test_no_market_cap_file_means_no_universe_and_a_failed_run(cfg):
     market = FakeMarket({"NEW": BREAKOUT})
     market.universe = None
     market.eligible = lambda today: None
     tracker = shadow()
     state = execute(context(cfg, market, tracker), run_full_scan)
-    assert state.status == PARTIAL and signals(tracker) == {}
-    assert tracker.outbox["runs"][0]["status"] == PARTIAL
+    assert state.status == FAILED and signals(tracker) == {}
+    assert tracker.outbox["runs"][0]["status"] == FAILED
 
 
 def test_incomplete_friday_bar_is_listed_for_the_late_sweep(cfg):
@@ -549,7 +549,15 @@ def test_only_triggered_breakouts_are_graded(cfg):
     assert signals(tracker)["NEAR"]["why_grade"] is None
 
 
-def test_workflow_is_manual_only(cfg):
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "run.yml").read_text("utf-8"))
+def test_scheduled_workflow_is_a_dry_run_unless_the_live_switch_is_set(cfg):
+    path = ROOT / ".github" / "workflows" / "run.yml"
+    workflow = yaml.safe_load(path.read_text("utf-8"))
     triggers = workflow[True] if True in workflow else workflow["on"]
-    assert "schedule" not in triggers and "workflow_dispatch" in triggers
+    assert "schedule" in triggers and "workflow_dispatch" in triggers
+    step = next(s for s in workflow["jobs"]["run"]["steps"] if s.get("name") == "Run")
+    script = step["run"]
+    # The default is a dry run; only the LIVE_WRITES variable (scheduled) or an unticked
+    # dry_run box (manual) clears it.
+    assert script.startswith('dry="--dry-run"')
+    assert step["env"]["LIVE_VARIABLE"] == "${{ vars.LIVE_WRITES }}"
+    assert '[ "$LIVE_VARIABLE" = true ] && dry=""' in script

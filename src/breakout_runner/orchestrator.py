@@ -81,6 +81,11 @@ class RunState:
         self.status = PARTIAL
         self.problems.append(problem)
 
+    def fail(self, problem: str) -> None:
+        """The run could not evaluate anything: a failure, not a partial result."""
+        self.status = FAILED
+        self.problems.append(problem)
+
     def count(self, action: str) -> None:
         self.counts[action] = self.counts.get(action, 0) + 1
 
@@ -475,7 +480,7 @@ def run_full_scan(ctx: RunContext) -> RunState:
     _prepare(ctx)
     eligible = ctx.market.eligible(ctx.today)
     if eligible is None:
-        state.partial("market cap file unavailable: no universe, nothing evaluated")
+        state.fail("market cap file unavailable: no universe, nothing evaluated")
         ctx.tracker.close_run(
             ctx.run_id, state.status, _summary(ctx, f"Full scan {ctx.today}."), _calls(ctx)
         )

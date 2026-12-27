@@ -32,6 +32,7 @@ PORT_ENV = "PORT"
 
 RUN_PATH = "/run"
 HEALTH_PATH = "/health"
+ROOT_PATH = "/"
 TRUE_WORDS = frozenset({"1", "true", "yes"})
 FALSE_WORDS = frozenset({"0", "false", "no"})
 
@@ -126,10 +127,17 @@ def make_handler(service: Service) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(data)
 
         def do_GET(self) -> None:  # noqa: N802
-            if urlsplit(self.path).path == HEALTH_PATH:
+            if urlsplit(self.path).path in (HEALTH_PATH, ROOT_PATH):
                 self._send(HTTPStatus.OK, {"ok": True})
             else:
                 self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def do_HEAD(self) -> None:  # noqa: N802
+            """Render and uptime probes send HEAD; answer without a body."""
+            known = urlsplit(self.path).path in (HEALTH_PATH, ROOT_PATH)
+            self.send_response(HTTPStatus.OK if known else HTTPStatus.NOT_FOUND)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self) -> None:  # noqa: N802
             parts = urlsplit(self.path)

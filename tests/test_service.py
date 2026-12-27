@@ -105,3 +105,29 @@ def test_bad_input_is_rejected(query):
     run = Recorder()
     assert make(run).handle("owner-secret", query)[0] == 400
     assert run.calls == []
+
+
+def test_probes_get_an_answer_on_health_and_root_and_head():
+    import http.client
+    from http.server import HTTPServer
+
+    from breakout_runner.service import make_handler
+
+    server = HTTPServer(("127.0.0.1", 0), make_handler(make(Recorder())))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        seen = {}
+        for method, path in [("GET", "/health"), ("GET", "/"), ("HEAD", "/"), ("GET", "/x")]:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request(method, path)
+            seen[(method, path)] = conn.getresponse().status
+            conn.close()
+    finally:
+        server.shutdown()
+    assert seen == {
+        ("GET", "/health"): 200,
+        ("GET", "/"): 200,
+        ("HEAD", "/"): 200,
+        ("GET", "/x"): 404,
+    }
